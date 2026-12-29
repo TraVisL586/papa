@@ -645,32 +645,36 @@ async function applyActionSideEffect(
       }
     }
   } else if (row.action_class === 'calendar_external_write') {
-    const caseId = typeof payload.caseId === 'string' ? payload.caseId : null
+    const authoritative = row.forward_payload ?? {}
+    const caseId = typeof authoritative.caseId === 'string' ? authoritative.caseId : null
     const proposedStartAt =
-      typeof payload.proposedStartAt === 'string' ? payload.proposedStartAt : null
+      typeof authoritative.proposedStartAt === 'string' ? authoritative.proposedStartAt : null
     const expectedVersion =
-      typeof payload.expectedVersion === 'number' && Number.isInteger(payload.expectedVersion)
-        ? payload.expectedVersion
+      typeof authoritative.expectedVersion === 'number' &&
+      Number.isInteger(authoritative.expectedVersion) &&
+      authoritative.expectedVersion >= 0
+        ? authoritative.expectedVersion
         : null
     if (isUuid(caseId) && proposedStartAt) {
-      const result = expectedVersion
-        ? await client.query(
-            `UPDATE appointment_cases
-             SET event = jsonb_set(event, '{startAt}', to_jsonb($3::text), true),
-                 version = version + 1,
-                 updated_at = now()
-             WHERE id = $1::uuid AND recipient = $2::uuid AND version = $4`,
-            [caseId, ownerId, proposedStartAt, expectedVersion],
-          )
-        : await client.query(
-            `UPDATE appointment_cases
-             SET event = jsonb_set(event, '{startAt}', to_jsonb($3::text), true),
-                 version = version + 1,
-                 updated_at = now()
-             WHERE id = $1::uuid AND recipient = $2::uuid`,
-            [caseId, ownerId, proposedStartAt],
-          )
-      if (expectedVersion && !result.rowCount) {
+      const result =
+        expectedVersion !== null
+          ? await client.query(
+              `UPDATE appointment_cases
+               SET event = jsonb_set(event, '{startAt}', to_jsonb($3::text), true),
+                   version = version + 1,
+                   updated_at = now()
+               WHERE id = $1::uuid AND recipient = $2::uuid AND version = $4`,
+              [caseId, ownerId, proposedStartAt, expectedVersion],
+            )
+          : await client.query(
+              `UPDATE appointment_cases
+               SET event = jsonb_set(event, '{startAt}', to_jsonb($3::text), true),
+                   version = version + 1,
+                   updated_at = now()
+               WHERE id = $1::uuid AND recipient = $2::uuid`,
+              [caseId, ownerId, proposedStartAt],
+            )
+      if (expectedVersion !== null && !result.rowCount) {
         throw new AutonomyError(
           409,
           'calendar-version-conflict',

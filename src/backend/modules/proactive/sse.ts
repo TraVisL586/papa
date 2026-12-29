@@ -317,6 +317,10 @@ export function registerProactiveSse(app: FastifyInstance, options: RegisterProa
           }
           if (entry.seenIds.has(replayEvent.id)) continue
           entry.seenIds.add(replayEvent.id)
+          if (entry.seenIds.size > 200) {
+            const oldest = entry.seenIds.values().next().value
+            if (oldest) entry.seenIds.delete(oldest)
+          }
           writeSseFrame(reply.raw, 'signal', replayEvent.id, replayEvent)
         }
       } catch {

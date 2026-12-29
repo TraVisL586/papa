@@ -342,8 +342,9 @@ export async function runCalendarCommuteRainCascade(
       } = await db.query<{
         plan: Record<string, unknown> | null
         reminder_at: Date | null
+        version: number
       }>(
-        'SELECT plan, reminder_at FROM appointment_cases WHERE id = $1::uuid AND recipient = $2::uuid',
+        'SELECT plan, reminder_at, version FROM appointment_cases WHERE id = $1::uuid AND recipient = $2::uuid',
         [caseId, ownerId],
       )
       if (appt) {
@@ -449,6 +450,21 @@ export async function runCalendarCommuteRainCascade(
   }
 
   if (payload.externalCalendarWriteRequired === true) {
+    let expectedVersion: number | null =
+      typeof payload.expectedVersion === 'number' &&
+      Number.isInteger(payload.expectedVersion) &&
+      payload.expectedVersion >= 0
+        ? payload.expectedVersion
+        : null
+    if (expectedVersion === null && isUuid(ownerId) && isUuid(caseId)) {
+      const {
+        rows: [appt],
+      } = await db.query<{ version: number }>(
+        'SELECT version FROM appointment_cases WHERE id = $1::uuid AND recipient = $2::uuid',
+        [caseId, ownerId],
+      )
+      if (appt && typeof appt.version === 'number') expectedVersion = appt.version
+    }
     const proposedStartAt =
       typeof payload.proposedStartAt === 'string'
         ? payload.proposedStartAt
@@ -471,6 +487,7 @@ export async function runCalendarCommuteRainCascade(
         caseId,
         eventTitle,
         proposedStartAt,
+        ...(expectedVersion !== null ? { expectedVersion } : {}),
       },
     })
     actions.push(l3Action)
