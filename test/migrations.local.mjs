@@ -87,6 +87,7 @@ const expectedMigrations = [
   '037_proactive_voice_default.sql',
   '038_proactive_runtime.sql',
   '039_performance_indexes.sql',
+  '040_papa_v2_core.sql',
 ]
 
 // 1. Clean DB run + idempotency + --status verification against real migrations/
@@ -342,18 +343,24 @@ try {
         const { buildApp } = await import('../dist/backend/app.js')
         app = buildApp({
           auth: { enabled: false },
-          payments: { stripeSecretKey: '', webhookSecret: '' },
         })
-        const shopping = await app.inject('/api/shopping')
-        assert.equal(shopping.statusCode, 200)
+        const byok = await app.inject('/api/byok/providers')
+        assert.equal(byok.statusCode, 200)
+        const mcp = await app.inject('/api/mcp/servers')
+        assert.equal(mcp.statusCode, 200)
         const inbox = await app.inject('/api/inbox')
         assert.deepEqual(inbox.json().items, [])
         const calendar = await app.inject('/api/appointments/calendar')
         assert.equal(calendar.statusCode, 200)
         assert.equal(calendar.json().source, 'sample')
-        const workshop = await app.inject('/api/workshop/registrations')
-        assert.equal(workshop.statusCode, 200)
-        assert.deepEqual(workshop.json().items, [])
+        const study = await app.inject('/api/study/deadlines')
+        assert.equal(study.statusCode, 200)
+        assert.deepEqual(study.json().deadlines, [])
+        const expenses = await app.inject('/api/expenses/summary')
+        assert.equal(expenses.statusCode, 200)
+        const watchers = await app.inject('/api/watchers')
+        assert.equal(watchers.statusCode, 200)
+        assert.deepEqual(watchers.json().watchers, [])
       } finally {
         try {
           await app?.close()
@@ -461,11 +468,7 @@ console.log(
 )
 
 // 3. Every supported finance migration CLI uses the PH01 runner.
-for (const entrypoint of [
-  'migrations/migrate.mjs',
-  'src/backend/modules/wallet/migrate.mjs',
-  'src/backend/modules/repayments/migrate.mjs',
-]) {
+for (const entrypoint of ['migrations/migrate.mjs']) {
   await withTempDatabase(async (cliDbUrl) => {
     const { stdout } = await execFileAsync(process.execPath, [entrypoint], {
       cwd: appRoot,

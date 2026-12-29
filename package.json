@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
-    "build": "tsc -p tsconfig.frontend.json && vite build && tsc -p tsconfig.backend.json && node scripts/copy-build-skills.mjs",
+    "build": "node -e \"import('node:fs').then(fs=>fs.rmSync('dist',{recursive:true,force:true}))\" && tsc -p tsconfig.frontend.json && vite build && tsc -p tsconfig.backend.json && node scripts/copy-build-skills.mjs",
     "build:skills": "node scripts/copy-build-skills.mjs",
     "typecheck": "tsc -p tsconfig.frontend.json --noEmit && tsc -p tsconfig.backend.json --noEmit",
     "lint": "eslint src scripts migrations test",
@@ -26,6 +26,7 @@
     "start:local": "node --env-file-if-exists=.env scripts/start-local.mjs"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.150",
     "@ai-sdk/google": "^3.0.150",
     "@ai-sdk/mcp": "1.0.105",
     "@ai-sdk/openai": "3.0.145",
@@ -43,7 +44,6 @@
     "react-dom": "^19.0.0",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
-    "stripe": "^23.2.0",
     "web-push": "^3.6.7",
     "zod": "^3.25.76"
   },

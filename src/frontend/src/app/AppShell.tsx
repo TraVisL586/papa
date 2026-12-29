@@ -312,33 +312,33 @@ export function AppShell({
                           className="account-menu-item"
                           onClick={() => {
                             if (accountMenu.current) accountMenu.current.open = false
-                            navigate('/tai-chinh')
+                            navigate('/hoc-tap')
+                          }}
+                        >
+                          <Icon name="inbox" />
+                          <span>Học tập (.ics)</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="account-menu-item"
+                          onClick={() => {
+                            if (accountMenu.current) accountMenu.current.open = false
+                            navigate('/chi-tieu')
                           }}
                         >
                           <Icon name="wallet" />
-                          <span>Tài chính &amp; Dòng tiền</span>
+                          <span>Chi tiêu &amp; Hóa đơn</span>
                         </button>
                         <button
                           type="button"
                           className="account-menu-item"
                           onClick={() => {
                             if (accountMenu.current) accountMenu.current.open = false
-                            navigate('/mua-sam')
+                            navigate('/ket-noi')
                           }}
                         >
-                          <Icon name="bag" />
-                          <span>Mua sắm Abby</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="account-menu-item"
-                          onClick={() => {
-                            if (accountMenu.current) accountMenu.current.open = false
-                            navigate('/workshop')
-                          }}
-                        >
-                          <Icon name="ticket" />
-                          <span>Sự kiện Pretix</span>
+                          <Icon name="settings" />
+                          <span>BYOK &amp; MCP Hub</span>
                         </button>
                         {onOpenOnboarding && (
                           <button

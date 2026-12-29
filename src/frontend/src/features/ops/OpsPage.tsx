@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
-import { post } from '../../shared/http'
+import { WatchersPanel } from './WatchersPanel'
 
 const kindLabel = {
-  'shopping-stock': 'Kiểm tồn Abby',
   'appointment-reminder': 'Nhắc cuộc hẹn',
-  'repayment-review': 'Tài chính · Rà soát khoản ứng',
   'adaptive-review': 'Cá nhân hóa · Sở thích & thói quen',
 }
 const stateLabel = {
@@ -227,21 +225,14 @@ function adaptiveBadge(meta: AdaptiveMeta): { label: string; style: CSSPropertie
 
 function nonAdaptiveBadge(job: Job): { label: string; style?: CSSProperties } {
   if (job.state === 'failed') return { label: 'Chạy lỗi', style: outcomeBadgeStyle('danger') }
-  if (job.kind === 'repayment-review' && job.state === 'completed') {
-    return job.delivery === 'notified'
-      ? { label: 'Đã gửi nhắc', style: outcomeBadgeStyle('success') }
-      : { label: 'Không có gì mới', style: outcomeBadgeStyle('neutral') }
-  }
   if (job.state === 'running')
     return { label: stateLabel.running, style: outcomeBadgeStyle('active') }
   return { label: stateLabel[job.state] }
 }
 
 function recordPath(job: Job) {
-  if (job.kind === 'shopping-stock') return '/gio-theo-doi/' + job.resourceId
   if (job.kind === 'appointment-reminder' && job.reason !== 'calendar-disconnected')
     return '/ca-nhan/cuoc-hen/' + job.resourceId + '?trong-chat=1'
-  if (job.kind === 'repayment-review') return '/tai-chinh/doi-soat/' + job.resourceId
 }
 
 const timestamp = new Intl.DateTimeFormat('vi-VN', {
@@ -254,8 +245,6 @@ type OpsFilter = 'all' | keyof typeof kindLabel
 const filterOptions: { id: OpsFilter; label: string }[] = [
   { id: 'all', label: 'Tất cả' },
   { id: 'appointment-reminder', label: 'Cá nhân · Nhắc hẹn' },
-  { id: 'shopping-stock', label: 'Mua sắm · Abby' },
-  { id: 'repayment-review', label: 'Tài chính · Đối soát' },
   { id: 'adaptive-review', label: 'Cá nhân hóa' },
 ]
 
@@ -263,7 +252,6 @@ export function OpsPage() {
   const [jobs, setJobs] = useState<Job[]>()
   const [filter, setFilter] = useState<OpsFilter>('all')
   const [report, setReport] = useState('')
-  const [stopping, setStopping] = useState<string>()
   const refresh = useCallback(async (signal?: AbortSignal) => {
     try {
       const response = await fetch('/api/ops/jobs', { signal })
@@ -307,21 +295,6 @@ export function OpsPage() {
     }
   }, [hasPending, refresh])
 
-  async function stop(job: Job) {
-    setStopping(job.resourceId)
-    setReport('')
-    try {
-      const response = await fetch('/api/shopping/watches/' + job.resourceId + '/stop', post({}))
-      if (!response.ok) throw new Error('Stop failed')
-      await refresh()
-      setReport('Đã dừng lượt theo dõi.')
-    } catch {
-      setReport('Chưa dừng được lượt theo dõi. Hãy thử lại.')
-    } finally {
-      setStopping(undefined)
-    }
-  }
-
   const shownJobs = jobs
     ? filter === 'all'
       ? jobs
@@ -333,6 +306,7 @@ export function OpsPage() {
       <a className="case-back" href="/hop-thu">
         ← Về Hộp thư
       </a>
+      <WatchersPanel />
       <header className="ops-heading">
         <div>
           <h1>Hoạt động nền</h1>
@@ -460,16 +434,6 @@ export function OpsPage() {
                     <a className="secondary-link" href={path}>
                       Mở hồ sơ
                     </a>
-                  )}
-                  {job.watchActive && ['queued', 'running', 'failed'].includes(job.state) && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={stopping === job.resourceId}
-                      onClick={() => void stop(job)}
-                    >
-                      Dừng theo dõi
-                    </button>
                   )}
                 </div>
               </li>

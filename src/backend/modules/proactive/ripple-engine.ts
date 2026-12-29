@@ -1,319 +1,218 @@
 import type { Pool } from 'pg'
 import type { ActionLedgerItem, LifeSignal, ProactiveBriefing } from '../../../shared/proactive.ts'
-import { evaluateAttentionGate, recordAttentionDecision } from './attention-gate.ts'
+import { computeExpenseSummary } from '../expenses/service.ts'
+import { evaluateAttentionGate } from './attention-gate.ts'
 import { applyL2AutoAction, createPreparedAction, getPolicy } from './autonomy.ts'
-import { getVietnamDateString, synthesizeBriefing } from './briefing.ts'
+import { synthesizeBriefing } from './briefing.ts'
 import { isUuid, mapSignalRow, notifyOwnerEvent, type DbQueryable } from './signal-bus.ts'
 
 function formatVnd(amount: number): string {
   return `${Math.round(amount).toLocaleString('vi-VN')}đ`
 }
 
-export type FreeToSpendSnapshot = {
-  balanceVnd: number | null
-  upcomingBillsVnd: number
-  activeCartVnd: number
-  interestedWorkshopsVnd: number
-  interestedWorkshopNames: string[]
-  freeToSpendVnd: number | null
-  shortfallVnd: number
-}
-
-export type FreeToSpendOverrides = {
-  balanceVnd?: number
-  upcomingBillsVnd?: number
-  activeCartVnd?: number
-  interestedWorkshopsVnd?: number
-}
-
 function readNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null
 }
 
-function extractCartTotal(conversation: Record<string, unknown> | null): number {
-  if (!conversation || typeof conversation !== 'object') return 0
-  const view = conversation.view as Record<string, unknown> | undefined
-  if (!view || typeof view !== 'object') return 0
-
-  let total = 0
-  const plan = view.plan as Record<string, unknown> | undefined
-  if (plan && typeof plan === 'object') {
-    const planTotal = readNumber(plan.total)
-    if (planTotal !== null && planTotal >= 0) {
-      total += planTotal
-    } else if (Array.isArray(plan.items)) {
-      for (const item of plan.items) {
-        if (!item || typeof item !== 'object') continue
-        const rec = item as Record<string, unknown>
-        const price = readNumber(rec.price)
-        const qty = readNumber(rec.quantity) ?? 1
-        if (price !== null && price > 0) total += price * Math.max(1, qty)
-      }
-    }
-  }
-
-  if (Array.isArray(view.catalogItems)) {
-    for (const item of view.catalogItems) {
-      if (!item || typeof item !== 'object') continue
-      const rec = item as Record<string, unknown>
-      const price = readNumber(rec.price)
-      const qty = readNumber(rec.quantity) ?? 1
-      if (price !== null && price > 0) total += price * Math.max(1, qty)
-    }
-  }
-  return total
-}
-
-export async function computeRealFreeToSpend(
+async function findNextFreeCalendarWindow(
   db: DbQueryable,
   ownerId: string,
-  overrides: FreeToSpendOverrides = {},
-): Promise<FreeToSpendSnapshot> {
-  let balanceVnd: number | null = overrides.balanceVnd ?? null
-  let upcomingBillsVnd = overrides.upcomingBillsVnd ?? 0
-  let activeCartVnd = overrides.activeCartVnd ?? 0
-  let interestedWorkshopsVnd = overrides.interestedWorkshopsVnd ?? 0
-  const interestedWorkshopNames: string[] = []
+  dueAtIso: string,
+): Promise<{ startAt: string; endAt: string; label: string } | null> {
+  if (!isUuid(ownerId)) return null
+  const dueMs = Date.parse(dueAtIso)
+  if (!Number.isFinite(dueMs)) return null
 
-  if (isUuid(ownerId)) {
-    const { rows: tables } = await db.query<{ table_name: string }>(
-      `SELECT table_name FROM information_schema.tables
-       WHERE table_schema = 'public'
-         AND table_name = ANY($1::text[])`,
-      [
-        [
-          'wallet_demo_sessions',
-          'wallet_demo_transactions',
-          'shopping_conversations',
-          'workshop_watches',
-        ],
-      ],
+  const {
+    rows: [table],
+  } = await db.query<{ present: boolean }>(
+    "SELECT to_regclass('public.appointment_cases') IS NOT NULL AS present",
+  )
+  const busy: Array<{ start: number; end: number }> = []
+  if (table?.present) {
+    const { rows } = await db.query<{ event: Record<string, unknown> }>(
+      'SELECT event FROM appointment_cases WHERE recipient = $1::uuid LIMIT 40',
+      [ownerId],
     )
-    const present = new Set(tables.map((t) => t.table_name))
-
-    if (balanceVnd === null && present.has('wallet_demo_sessions')) {
-      const {
-        rows: [wallet],
-      } = await db.query<{
-        balance_vnd: string | null
-        balance_revision: number
-        bill: Record<string, unknown> | null
-      }>(
-        'SELECT balance_vnd, balance_revision, bill FROM wallet_demo_sessions WHERE recipient = $1::uuid',
-        [ownerId],
-      )
-      if (wallet && wallet.balance_vnd !== null) {
-        let posted = Number(wallet.balance_vnd)
-        if (present.has('wallet_demo_transactions')) {
-          const {
-            rows: [delta],
-          } = await db.query<{ delta: string | null }>(
-            `SELECT COALESCE(SUM(amount_vnd), 0)::text AS delta
-             FROM wallet_demo_transactions
-             WHERE recipient = $1::uuid AND posted_revision > $2`,
-            [ownerId, wallet.balance_revision],
-          )
-          posted += Number(delta?.delta ?? 0)
-        }
-        balanceVnd = posted
-
-        if (overrides.upcomingBillsVnd === undefined && wallet.bill) {
-          const horizon = new Date()
-          horizon.setUTCDate(horizon.getUTCDate() + 14)
-          const horizonDate = getVietnamDateString(horizon)
-          for (const key of ['electricity', 'water']) {
-            const entry = wallet.bill[key] as Record<string, unknown> | undefined
-            if (
-              entry &&
-              !entry.paid &&
-              typeof entry.amountVnd === 'number' &&
-              entry.amountVnd > 0 &&
-              (!entry.dueDate || String(entry.dueDate) <= horizonDate)
-            ) {
-              upcomingBillsVnd += Math.round(entry.amountVnd)
-            }
-          }
-        }
-      }
-    }
-
-    if (overrides.activeCartVnd === undefined && present.has('shopping_conversations')) {
-      const {
-        rows: [cart],
-      } = await db.query<{ conversation: Record<string, unknown> }>(
-        'SELECT conversation FROM shopping_conversations WHERE recipient = $1::uuid',
-        [ownerId],
-      )
-      if (cart?.conversation) {
-        activeCartVnd = extractCartTotal(cart.conversation)
-      }
-    }
-
-    if (present.has('workshop_watches')) {
-      const { rows: watches } = await db.query<{
-        event_name: string
-        amount_vnd: string | null
-      }>(
-        `SELECT event_name, amount_vnd
-         FROM workshop_watches
-         WHERE recipient = $1::uuid AND state = 'interested'
-         ORDER BY updated_at DESC`,
-        [ownerId],
-      )
-      let watchSum = 0
-      for (const watch of watches) {
-        interestedWorkshopNames.push(watch.event_name)
-        if (watch.amount_vnd !== null) watchSum += Number(watch.amount_vnd)
-      }
-      if (overrides.interestedWorkshopsVnd === undefined) {
-        interestedWorkshopsVnd = watchSum
+    for (const row of rows) {
+      const ev = row.event ?? {}
+      if (ev.status === 'cancelled') continue
+      const s = typeof ev.startAt === 'string' ? Date.parse(ev.startAt) : NaN
+      const e = typeof ev.endAt === 'string' ? Date.parse(ev.endAt) : NaN
+      if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+        busy.push({ start: s, end: e })
       }
     }
   }
+  busy.sort((a, b) => a.start - b.start)
 
-  const freeToSpendVnd =
-    balanceVnd === null
-      ? null
-      : balanceVnd - upcomingBillsVnd - activeCartVnd - interestedWorkshopsVnd
-  const shortfallVnd = freeToSpendVnd !== null && freeToSpendVnd < 0 ? -freeToSpendVnd : 0
-
-  return {
-    balanceVnd,
-    upcomingBillsVnd,
-    activeCartVnd,
-    interestedWorkshopsVnd,
-    interestedWorkshopNames,
-    freeToSpendVnd,
-    shortfallVnd,
+  const now = Date.now()
+  let cursor = Math.ceil((now + 30 * 60_000) / (30 * 60_000)) * 30 * 60_000
+  const blockMs = 90 * 60_000
+  while (cursor + blockMs <= dueMs - 15 * 60_000 && cursor - now < 72 * 3_600_000) {
+    const end = cursor + blockMs
+    const overlaps = busy.some((b) => cursor < b.end && end > b.start)
+    if (!overlaps) {
+      const fmt = new Intl.DateTimeFormat('vi-VN', {
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Ho_Chi_Minh',
+      })
+      return {
+        startAt: new Date(cursor).toISOString(),
+        endAt: new Date(end).toISOString(),
+        label: `${fmt.format(new Date(cursor))} – ${new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(end))}`,
+      }
+    }
+    cursor += 30 * 60_000
   }
+  return null
 }
 
-export async function runWalletShoppingWorkshopRipple(
+export async function runStudyDeadlineRipple(
   db: DbQueryable,
   ownerId: string,
   signal: Pick<LifeSignal, 'id' | 'signalType' | 'payload'>,
-): Promise<{ snapshot: FreeToSpendSnapshot; action: ActionLedgerItem | null }> {
+): Promise<{ action: ActionLedgerItem | null }> {
   const payload = signal.payload ?? {}
-  const snapshot = await computeRealFreeToSpend(db, ownerId, {
-    ...(readNumber(payload.balanceVnd) !== null
-      ? { balanceVnd: readNumber(payload.balanceVnd)! }
-      : {}),
-    ...(readNumber(payload.upcomingBillsVnd) !== null
-      ? { upcomingBillsVnd: readNumber(payload.upcomingBillsVnd)! }
-      : {}),
-    ...(readNumber(payload.activeCartVnd) !== null
-      ? { activeCartVnd: readNumber(payload.activeCartVnd)! }
-      : {}),
-    ...(readNumber(payload.interestedWorkshopsVnd) !== null
-      ? { interestedWorkshopsVnd: readNumber(payload.interestedWorkshopsVnd)! }
-      : {}),
+  const title =
+    typeof payload.title === 'string' && payload.title.trim()
+      ? payload.title.trim()
+      : 'Bài tập sắp đến hạn'
+  const courseName = typeof payload.courseName === 'string' ? payload.courseName : 'Học tập'
+  const dueAt =
+    typeof payload.dueAt === 'string'
+      ? payload.dueAt
+      : new Date(Date.now() + 24 * 3_600_000).toISOString()
+  const hoursLeft =
+    readNumber(payload.hoursLeft) ??
+    Math.max(1, Math.round((Date.parse(dueAt) - Date.now()) / 3_600_000))
+
+  const freeSlot = await findNextFreeCalendarWindow(db, ownerId, dueAt)
+  const severity = hoursLeft <= 6 ? 'urgent' : 'attention'
+
+  await evaluateAttentionGate(db, ownerId, {
+    signalId: signal.id,
+    signalType: signal.signalType,
+    domain: 'study',
+    severity,
+    actionClass: 'study_block_plan',
+    title: `Deadline ${courseName}: ${title}`,
   })
 
-  if (snapshot.shortfallVnd <= 0) {
-    await db.query(
-      `UPDATE proactive_action_ledger
-       SET status = 'expired', updated_at = now()
-       WHERE owner_id = $1 AND action_class = 'wallet_shortfall_plan' AND status = 'prepared'`,
-      [ownerId],
-    )
-    return { snapshot, action: null }
-  }
+  const slotHint = freeSlot
+    ? ` Khung giờ trống gần nhất trên lịch: ${freeSlot.label}.`
+    : ' Hãy mở tab Học tập để sắp xếp thời gian làm bài.'
 
-  const options: Array<{
-    kind: 'defer_workshop' | 'trim_cart' | 'split_order'
-    label: string
-    deltaVnd: number
-    resultingFreeVnd: number
-  }> = []
-
-  if (snapshot.interestedWorkshopsVnd > 0) {
-    options.push({
-      kind: 'defer_workshop',
-      label: `Hoãn workshop quan tâm (${formatVnd(snapshot.interestedWorkshopsVnd)})`,
-      deltaVnd: snapshot.interestedWorkshopsVnd,
-      resultingFreeVnd: (snapshot.freeToSpendVnd ?? 0) + snapshot.interestedWorkshopsVnd,
-    })
-  }
-  if (snapshot.activeCartVnd > 0) {
-    const trimDelta = Math.min(snapshot.activeCartVnd, snapshot.shortfallVnd)
-    options.push({
-      kind: 'trim_cart',
-      label: `Rút gọn giỏ mua sắm bớt ${formatVnd(trimDelta)}`,
-      deltaVnd: trimDelta,
-      resultingFreeVnd: (snapshot.freeToSpendVnd ?? 0) + trimDelta,
-    })
-  }
-  options.push({
-    kind: 'split_order',
-    label: `Tách đơn thanh toán sau khi đối soát khoản thu (giảm áp lực ${formatVnd(snapshot.shortfallVnd)})`,
-    deltaVnd: snapshot.shortfallVnd,
-    resultingFreeVnd: 0,
+  const action = await createPreparedAction(db, {
+    ownerId,
+    signalId: signal.id,
+    actionClass: 'study_block_plan',
+    tier: 'L1',
+    riskLevel: hoursLeft <= 6 ? 'high' : 'medium',
+    title: `[${courseName}] ${title} (còn ~${hoursLeft}h)`,
+    summary: `Đồng bộ lịch học .ics phát hiện deadline "${title}" hạn ${new Date(dueAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}.${slotHint}`,
+    whyNow: `Chỉ còn khoảng ${hoursLeft} giờ trước hạn nộp và đã đối chiếu lịch trống cá nhân.`,
+    sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel : 'Thật',
+    targetRoute: '/hoc-tap',
+    replaceExistingClass: false,
+    forwardPayload: {
+      domain: 'study',
+      signalType: signal.signalType,
+      deadlineId: payload.deadlineId ?? null,
+      courseName,
+      title,
+      dueAt,
+      freeSlot,
+    },
   })
+  return { action }
+}
 
-  const severity = snapshot.shortfallVnd >= 500_000 ? 'urgent' : 'attention'
+export async function runExpenseBudgetRipple(
+  db: DbQueryable,
+  ownerId: string,
+  signal: Pick<LifeSignal, 'id' | 'signalType' | 'payload'>,
+): Promise<{ action: ActionLedgerItem | null }> {
+  const payload = signal.payload ?? {}
+  if (signal.signalType === 'bill.due_soon') {
+    const label = typeof payload.label === 'string' ? payload.label : 'Hóa đơn định kỳ'
+    const amountVnd = readNumber(payload.amountVnd) ?? 0
+    const dueDate = typeof payload.dueDate === 'string' ? payload.dueDate : ''
+    const action = await createPreparedAction(db, {
+      ownerId,
+      signalId: signal.id,
+      actionClass: 'bill_reminder',
+      tier: 'L1',
+      riskLevel: 'medium',
+      title: `Sắp đến hạn: ${label} (${formatVnd(amountVnd)})`,
+      summary: `Hóa đơn định kỳ "${label}" đến hạn ngày ${dueDate}. Mở mục Chi tiêu để xác nhận đã thanh toán khi hoàn tất.`,
+      whyNow: 'Hóa đơn định kỳ nằm trong ngưỡng nhắc 72 giờ.',
+      sourceLabel: 'Thật',
+      targetRoute: '/chi-tieu',
+      forwardPayload: {
+        domain: 'finance',
+        signalType: signal.signalType,
+        billId: payload.billId ?? null,
+        label,
+        amountVnd,
+        dueDate,
+      },
+    })
+    return { action }
+  }
+
+  const summary = await computeExpenseSummary(db, ownerId)
+  const pct =
+    readNumber(payload.utilizationPct) ??
+    (summary.budgetUtilizationPct !== null ? Math.round(summary.budgetUtilizationPct) : null)
+  const expenseVnd = readNumber(payload.expenseVnd) ?? summary.expenseVnd
+  const budgetLimitVnd = readNumber(payload.budgetLimitVnd) ?? summary.budgetLimitVnd
+
+  if (pct === null || pct < 80) {
+    return { action: null }
+  }
+
+  const severity = pct >= 100 ? 'urgent' : 'attention'
   await evaluateAttentionGate(db, ownerId, {
     signalId: signal.id,
     signalType: signal.signalType,
     domain: 'finance',
     severity,
-    actionClass: 'wallet_shortfall_plan',
-    title: `Thiếu ${formatVnd(snapshot.shortfallVnd)} ngân sách khả dụng`,
+    actionClass: 'expense_budget_guard',
+    title: `Chi tiêu tháng đạt ${pct}% ngân sách`,
   })
-
-  const summary = `Số dư ${formatVnd(snapshot.balanceVnd ?? 0)} trừ hóa đơn (${formatVnd(snapshot.upcomingBillsVnd)}), giỏ hàng (${formatVnd(snapshot.activeCartVnd)}) và workshop (${formatVnd(snapshot.interestedWorkshopsVnd)}) đang hụt ${formatVnd(snapshot.shortfallVnd)}. Đề xuất: ${options[0].label}.`
 
   const action = await createPreparedAction(db, {
     ownerId,
     signalId: signal.id,
-    actionClass: 'wallet_shortfall_plan',
+    actionClass: 'expense_budget_guard',
     tier: 'L1',
-    riskLevel: snapshot.shortfallVnd >= 500_000 ? 'high' : 'medium',
-    title: `Cân đối hụt ngân sách ${formatVnd(snapshot.shortfallVnd)}`,
-    summary,
-    whyNow: `Tính toán chéo Ví × Giỏ hàng × Workshop phát hiện âm ${formatVnd(snapshot.shortfallVnd)} trước kỳ hóa đơn.`,
-    sourceLabel: 'Mô phỏng',
-    targetRoute: '/tai-chinh',
+    riskLevel: pct >= 100 ? 'high' : 'medium',
+    title: `Chi tiêu tháng ${summary.monthKey} đạt ${pct}% hạn mức`,
+    summary: `Bạn đã chi ${formatVnd(expenseVnd)} trên hạn mức ${formatVnd(budgetLimitVnd ?? 0)}${summary.upcomingBillsTotalVnd > 0 ? `. Ngoài ra còn ${formatVnd(summary.upcomingBillsTotalVnd)} hóa đơn sắp đến hạn.` : '.'}`,
+    whyNow: `Vượt ngưỡng cảnh báo ${pct >= 100 ? '100%' : '80%'} từ sổ chi tiêu thực tế.`,
+    sourceLabel: 'Thật',
+    targetRoute: '/chi-tieu',
     replaceExistingClass: true,
     forwardPayload: {
       domain: 'finance',
       signalType: signal.signalType,
-      ...snapshot,
-      options,
+      monthKey: summary.monthKey,
+      expenseVnd,
+      budgetLimitVnd,
+      utilizationPct: pct,
     },
   })
-
-  return { snapshot, action }
-}
-
-async function hasEveningWorkshopOverlap(db: DbQueryable, ownerId: string): Promise<boolean> {
-  if (!isUuid(ownerId)) return false
-  const {
-    rows: [table],
-  } = await db.query<{ present: boolean }>(
-    "SELECT to_regclass('public.workshop_watches') IS NOT NULL AS present",
-  )
-  if (!table?.present) return false
-  const {
-    rows: [row],
-  } = await db.query<{ found: boolean }>(
-    `SELECT EXISTS(
-       SELECT 1 FROM workshop_watches
-       WHERE recipient = $1::uuid
-         AND state IN ('interested', 'registered')
-         AND starts_at IS NOT NULL
-         AND (starts_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-         AND EXTRACT(HOUR FROM (starts_at AT TIME ZONE 'Asia/Ho_Chi_Minh')) BETWEEN 17 AND 21
-     ) AS found`,
-    [ownerId],
-  )
-  return Boolean(row?.found)
+  return { action }
 }
 
 export async function runCalendarCommuteRainCascade(
   db: DbQueryable,
   ownerId: string,
   signal: Pick<LifeSignal, 'id' | 'signalType' | 'payload'>,
-): Promise<{ actions: ActionLedgerItem[]; cookingSuppressed: boolean }> {
+): Promise<{ actions: ActionLedgerItem[] }> {
   const payload = signal.payload ?? {}
   const rainLikely = payload.rainLikely === true
   const tightGapMinutes = readNumber(payload.tightGapMinutes)
@@ -342,9 +241,8 @@ export async function runCalendarCommuteRainCascade(
       } = await db.query<{
         plan: Record<string, unknown> | null
         reminder_at: Date | null
-        version: number
       }>(
-        'SELECT plan, reminder_at, version FROM appointment_cases WHERE id = $1::uuid AND recipient = $2::uuid',
+        'SELECT plan, reminder_at FROM appointment_cases WHERE id = $1::uuid AND recipient = $2::uuid',
         [caseId, ownerId],
       )
       if (appt) {
@@ -436,19 +334,6 @@ export async function runCalendarCommuteRainCascade(
     }
   }
 
-  let cookingSuppressed = false
-  if (payload.eveningWorkshopOverlap === true || (await hasEveningWorkshopOverlap(db, ownerId))) {
-    cookingSuppressed = true
-    await recordAttentionDecision(db, ownerId, {
-      signalId: signal.id,
-      signalType: 'shopping.cooking_suppressed',
-      domain: 'shopping',
-      decision: 'silent',
-      title: 'Tạm ẩn gợi ý đi chợ nấu ăn tối nay',
-      reason: 'Bạn đã có workshop buổi tối trùng khung giờ nấu ăn nên PAPA tự động giữ yên lặng.',
-    })
-  }
-
   if (payload.externalCalendarWriteRequired === true) {
     let expectedVersion: number | null =
       typeof payload.expectedVersion === 'number' &&
@@ -468,7 +353,7 @@ export async function runCalendarCommuteRainCascade(
     const proposedStartAt =
       typeof payload.proposedStartAt === 'string'
         ? payload.proposedStartAt
-        : new Date(Date.now() + 2 * 3600_000).toISOString()
+        : new Date(Date.now() + 2 * 3_600_000).toISOString()
     const l3Action = await createPreparedAction(db, {
       ownerId,
       signalId: signal.id,
@@ -493,97 +378,62 @@ export async function runCalendarCommuteRainCascade(
     actions.push(l3Action)
   }
 
-  return { actions, cookingSuppressed }
+  return { actions }
 }
 
-export async function runRepaymentLiquidityUnlock(
+export async function runWatcherTriggeredRipple(
   db: DbQueryable,
   ownerId: string,
   signal: Pick<LifeSignal, 'id' | 'signalType' | 'payload'>,
-): Promise<{ action: ActionLedgerItem | null; snapshot: FreeToSpendSnapshot }> {
+): Promise<{ action: ActionLedgerItem | null }> {
   const payload = signal.payload ?? {}
-  const clearedAmountVnd = readNumber(payload.clearedAmountVnd) ?? 0
-  const baseSnapshot = await computeRealFreeToSpend(db, ownerId, {
-    ...(readNumber(payload.balanceVnd) !== null
-      ? { balanceVnd: readNumber(payload.balanceVnd)! }
-      : {}),
-    ...(readNumber(payload.upcomingBillsVnd) !== null
-      ? { upcomingBillsVnd: readNumber(payload.upcomingBillsVnd)! }
-      : {}),
-    ...(readNumber(payload.activeCartVnd) !== null
-      ? { activeCartVnd: readNumber(payload.activeCartVnd)! }
-      : {}),
-    ...(readNumber(payload.interestedWorkshopsVnd) !== null
-      ? { interestedWorkshopsVnd: readNumber(payload.interestedWorkshopsVnd)! }
-      : {}),
+  const watcherName =
+    typeof payload.watcherName === 'string' && payload.watcherName.trim()
+      ? payload.watcherName.trim()
+      : 'Proactive Watcher'
+  const summary =
+    typeof payload.summary === 'string' && payload.summary.trim()
+      ? payload.summary.trim()
+      : 'Watcher phát hiện thay đổi mới.'
+  const sourceKind = typeof payload.sourceKind === 'string' ? payload.sourceKind : 'system'
+  const targetRoute =
+    sourceKind === 'study_ics'
+      ? '/hoc-tap'
+      : sourceKind === 'expenses'
+        ? '/chi-tieu'
+        : sourceKind === 'calendar'
+          ? '/ca-nhan'
+          : '/hoat-dong-nen'
+
+  await evaluateAttentionGate(db, ownerId, {
+    signalId: signal.id,
+    signalType: signal.signalType,
+    domain: sourceKind === 'study_ics' ? 'study' : sourceKind === 'expenses' ? 'finance' : 'system',
+    severity: 'attention',
+    actionClass: 'watcher_alert',
+    title: watcherName,
   })
 
-  const {
-    rows: [blocked],
-  } = await db.query<{ id: string }>(
-    `SELECT id FROM proactive_action_ledger
-     WHERE owner_id = $1 AND action_class = 'wallet_shortfall_plan' AND status = 'prepared'
-     LIMIT 1`,
-    [ownerId],
-  )
-
-  const hasPendingGoal =
-    Boolean(blocked) ||
-    baseSnapshot.activeCartVnd > 0 ||
-    baseSnapshot.interestedWorkshopsVnd > 0 ||
-    Boolean(payload.resumeTargetLabel)
-
-  if (!hasPendingGoal || baseSnapshot.shortfallVnd > 0) {
-    return { action: null, snapshot: baseSnapshot }
-  }
-
-  await db.query(
-    `UPDATE proactive_action_ledger
-     SET status = 'expired', updated_at = now()
-     WHERE owner_id = $1 AND action_class = 'wallet_shortfall_plan' AND status = 'prepared'`,
-    [ownerId],
-  )
-
-  const targetLabel =
-    typeof payload.resumeTargetLabel === 'string' && payload.resumeTargetLabel.trim()
-      ? payload.resumeTargetLabel.trim()
-      : baseSnapshot.activeCartVnd > 0
-        ? `giỏ mua sắm (${formatVnd(baseSnapshot.activeCartVnd)})`
-        : baseSnapshot.interestedWorkshopNames[0]
-          ? `workshop "${baseSnapshot.interestedWorkshopNames[0]}"`
-          : 'kế hoạch chi tiêu đang tạm hoãn'
-
-  const targetRoute =
-    baseSnapshot.activeCartVnd > 0
-      ? '/mua-sam'
-      : baseSnapshot.interestedWorkshopsVnd > 0
-        ? '/workshop'
-        : '/tai-chinh'
-
-  const unlockedHint =
-    clearedAmountVnd > 0 ? `Khoản ${formatVnd(clearedAmountVnd)} vừa vào ví. ` : ''
   const action = await createPreparedAction(db, {
     ownerId,
     signalId: signal.id,
-    actionClass: 'repayment_unlock',
+    actionClass: 'watcher_alert',
     tier: 'L1',
     riskLevel: 'low',
-    title: 'Đủ ngân sách trở lại — tiếp tục?',
-    summary: `${unlockedHint}Ngân sách khả dụng hiện dương ${formatVnd(baseSnapshot.freeToSpendVnd ?? 0)}, bạn có thể tiếp tục ${targetLabel}.`,
-    whyNow: 'Khoản thu hộ vừa được đối soát xong, gỡ nút thắt dòng tiền trước đó.',
-    sourceLabel: 'Mô phỏng',
+    title: `Watcher: ${watcherName}`,
+    summary,
+    whyNow: 'Phát hiện thay đổi mới từ bộ theo dõi tự động của bạn.',
+    sourceLabel: sourceKind === 'mcp_tool' ? 'MCP' : 'Thật',
     targetRoute,
-    replaceExistingClass: true,
     forwardPayload: {
-      domain: 'finance',
-      signalType: signal.signalType,
-      clearedAmountVnd,
-      freeToSpendVnd: baseSnapshot.freeToSpendVnd,
-      targetLabel,
+      domain:
+        sourceKind === 'study_ics' ? 'study' : sourceKind === 'expenses' ? 'finance' : 'system',
+      watcherId: payload.watcherId ?? null,
+      watcherName,
+      sourceKind,
     },
   })
-
-  return { action, snapshot: baseSnapshot }
+  return { action }
 }
 
 async function isAiMemoryEnabledForOwner(db: DbQueryable, ownerId: string): Promise<boolean> {
@@ -609,82 +459,45 @@ export async function runMemoryCascade(
   signal: Pick<LifeSignal, 'id' | 'signalType' | 'payload'>,
 ): Promise<{ action: ActionLedgerItem | null; skipped: boolean }> {
   const allowed = await isAiMemoryEnabledForOwner(db, ownerId)
-  if (!allowed) {
-    return { action: null, skipped: true }
-  }
+  if (!allowed) return { action: null, skipped: true }
 
   const payload = signal.payload ?? {}
   let preferenceValue =
     typeof payload.preferenceValue === 'string' && payload.preferenceValue.trim()
       ? payload.preferenceValue.trim()
       : null
-  let matchedWorkshopName =
-    typeof payload.matchedWorkshopName === 'string' && payload.matchedWorkshopName.trim()
-      ? payload.matchedWorkshopName.trim()
-      : null
-  let matchedWorkshopPrice = readNumber(payload.matchedWorkshopPriceVnd)
-  let watchId = typeof payload.watchId === 'string' ? payload.watchId : null
 
-  if (isUuid(ownerId)) {
-    if (!preferenceValue) {
-      const {
-        rows: [mem],
-      } = await db.query<{ value: string }>(
-        `SELECT value FROM agent_conversational_memories
-         WHERE owner_id = $1::uuid AND deleted_at IS NULL
-         ORDER BY created_at DESC LIMIT 1`,
-        [ownerId],
-      )
-      if (mem?.value) preferenceValue = mem.value
-    }
-    if (!matchedWorkshopName) {
-      const {
-        rows: [watch],
-      } = await db.query<{
-        id: string
-        event_name: string
-        amount_vnd: string | null
-      }>(
-        `SELECT id, event_name, amount_vnd FROM workshop_watches
-         WHERE recipient = $1::uuid AND state IN ('suggested', 'interested')
-         ORDER BY updated_at DESC LIMIT 1`,
-        [ownerId],
-      )
-      if (watch) {
-        watchId = watch.id
-        matchedWorkshopName = watch.event_name
-        matchedWorkshopPrice = watch.amount_vnd ? Number(watch.amount_vnd) : null
-      }
-    }
+  if (isUuid(ownerId) && !preferenceValue) {
+    const {
+      rows: [mem],
+    } = await db.query<{ value: string }>(
+      `SELECT value FROM agent_conversational_memories
+       WHERE owner_id = $1::uuid AND deleted_at IS NULL
+       ORDER BY created_at DESC LIMIT 1`,
+      [ownerId],
+    )
+    if (mem?.value) preferenceValue = mem.value
   }
 
-  const label = matchedWorkshopName ?? 'Workshop phù hợp với sở thích mới học'
   const prefLabel = preferenceValue ?? 'sở thích bạn vừa cập nhật'
-  const priceSuffix = matchedWorkshopPrice !== null ? ` (${formatVnd(matchedWorkshopPrice)})` : ''
-
   const action = await createPreparedAction(db, {
     ownerId,
     signalId: signal.id,
     actionClass: 'memory_derived_match',
     tier: 'L1',
     riskLevel: 'low',
-    title: `Khớp sở thích: ${label}`,
-    summary: `Dựa trên bộ nhớ "${prefLabel}", PAPA tìm thấy ${label}${priceSuffix} phù hợp lịch trống và ngân sách của bạn.`,
-    whyNow: `Suy diễn từ bộ nhớ hội thoại "${prefLabel}" (tự động xóa sạch nếu bạn tắt AI Memory).`,
-    sourceLabel: 'Mô phỏng',
-    targetRoute: '/workshop',
+    title: `Gợi ý cá nhân hóa từ bộ nhớ: ${prefLabel.slice(0, 60)}`,
+    summary: `PAPA đã ghi nhận sở thích "${prefLabel}" để ưu tiên nhắc việc và sắp xếp lịch phù hợp hơn. Bạn có thể tắt AI Memory bất kỳ lúc nào để xóa sạch.`,
+    whyNow: `Suy diễn từ bộ nhớ hội thoại "${prefLabel}".`,
+    sourceLabel: 'Thật',
+    targetRoute: '/tai-khoan',
     replaceExistingClass: true,
     forwardPayload: {
       domain: 'memory',
       signalType: signal.signalType,
       preferenceValue: prefLabel,
-      matchedWorkshopName: label,
-      matchedWorkshopPriceVnd: matchedWorkshopPrice,
-      watchId,
     },
-    undoPayload: watchId ? { watchId, previousState: 'suggested' } : null,
   })
-
   return { action, skipped: false }
 }
 
@@ -764,21 +577,14 @@ export async function processSignal(
      WHERE id = $1::uuid AND owner_id = $2`,
     [signalId, ownerId],
   )
-
   if (!row) return { processed: false, briefing: null }
   const signal = mapSignalRow(row)
 
   const st = signal.signalType
-  if (
-    st === 'wallet.updated' ||
-    st === 'wallet.shortfall_check' ||
-    st === 'shopping.cart_updated' ||
-    st === 'shopping.restocked' ||
-    st === 'workshop.interested' ||
-    st === 'workshop.profile_updated' ||
-    st === 'workshop.watch_updated'
-  ) {
-    await runWalletShoppingWorkshopRipple(db, ownerId, signal)
+  if (st === 'study.deadline_upcoming') {
+    await runStudyDeadlineRipple(db, ownerId, signal)
+  } else if (st === 'expense.budget_threshold' || st === 'bill.due_soon') {
+    await runExpenseBudgetRipple(db, ownerId, signal)
   } else if (
     st === 'calendar.updated' ||
     st === 'calendar.event_updated' ||
@@ -787,8 +593,8 @@ export async function processSignal(
     st === 'appointment.departure_check'
   ) {
     await runCalendarCommuteRainCascade(db, ownerId, signal)
-  } else if (st === 'repayment.cleared' || st === 'wallet.repayment_received') {
-    await runRepaymentLiquidityUnlock(db, ownerId, signal)
+  } else if (st === 'watcher.triggered') {
+    await runWatcherTriggeredRipple(db, ownerId, signal)
   } else if (st === 'memory.preference_updated' || st === 'memory.learned') {
     await runMemoryCascade(db, ownerId, signal)
   } else if (st === 'memory.disabled') {
@@ -802,13 +608,11 @@ export async function processSignal(
 
   const briefing = await synthesizeBriefing(db, ownerId)
   await notifyOwnerEvent(db, ownerId, 'briefing', {
+    domain: signal.domain,
+    signalType: signal.signalType,
     ambientState: briefing.ambientState,
     summary: briefing.summary,
-    payload: {
-      signalId: signal.id,
-      pendingDecisions: briefing.pulse.pendingDecisions,
-    },
+    payload: { pendingDecisions: briefing.pulse.pendingDecisions },
   })
-
   return { processed: true, briefing }
 }

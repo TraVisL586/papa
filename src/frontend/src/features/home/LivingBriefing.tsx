@@ -24,7 +24,7 @@ export function LivingBriefing({
   onSelectCanvas,
 }: {
   onBriefingChange?: (briefing: ProactiveBriefing | null) => void
-  onSelectCanvas?: (tab: 'shopping' | 'finance' | 'calendar' | 'workshop' | 'ops') => void
+  onSelectCanvas?: (tab: 'calendar' | 'study' | 'expenses' | 'hub' | 'ops') => void
 }) {
   const { pushToast } = useUndoToast()
   const confirm = useConfirmDialog()
@@ -176,10 +176,11 @@ export function LivingBriefing({
   function openTarget(route: string | null | undefined) {
     if (!route) return
     if (onSelectCanvas) {
-      if (route.startsWith('/mua-sam')) onSelectCanvas('shopping')
-      else if (route.startsWith('/tai-chinh')) onSelectCanvas('finance')
+      if (route.startsWith('/hoc-tap')) onSelectCanvas('study')
+      else if (route.startsWith('/chi-tieu') || route.startsWith('/tai-chinh'))
+        onSelectCanvas('expenses')
+      else if (route.startsWith('/ket-noi')) onSelectCanvas('hub')
       else if (route.startsWith('/ca-nhan')) onSelectCanvas('calendar')
-      else if (route.startsWith('/workshop')) onSelectCanvas('workshop')
       else if (route.startsWith('/hoat-dong-nen')) onSelectCanvas('ops')
       else navigate(route)
       return

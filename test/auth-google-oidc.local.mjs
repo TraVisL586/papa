@@ -177,6 +177,7 @@ test(
 
     await runMigrations({ connectionString: database, logger() {} })
     const pool = new pg.Pool({ connectionString: database })
+    await pool.query('DELETE FROM app_auth_attempts')
     const app = buildApp({
       auth: {
         enabled: true,
@@ -546,6 +547,7 @@ test(
 
     await runMigrations({ connectionString: database, logger() {} })
     const pool = new pg.Pool({ connectionString: database })
+    await pool.query('DELETE FROM app_auth_attempts')
     const app = buildApp({ auth: { enabled: true, origin } })
     t.after(async () => {
       await app.close()

@@ -105,6 +105,9 @@ test(
     assert.match(demoCookie, /__Host-papa-session=/)
     assert.equal(demoLogin.json().account.email, 'demo@papa.local')
 
+    // Clear rate-limit rows left by prior local test runs in shared dev DB.
+    await pool.query('DELETE FROM app_auth_attempts')
+
     // Regular user registers independently and does not see demo persona's briefing actions.
     const register = await app.inject({
       method: 'POST',
@@ -124,7 +127,7 @@ test(
 
     const scenario = await app.inject({
       method: 'POST',
-      url: '/api/demo/scenarios/proactive-triage',
+      url: '/api/demo/scenarios/study-calendar-triage',
       headers: { cookie: demoCookie, origin },
     })
     assert.equal(scenario.statusCode, 200, scenario.body)

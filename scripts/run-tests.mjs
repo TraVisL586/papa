@@ -8,40 +8,24 @@ const testDir = path.join(rootDir, 'test')
 
 const DEFAULT_DATABASE_URL = 'postgresql://postgres:postgres@127.0.0.1:5436/papa'
 
-// Manual smoke scripts that expect an already-running standalone HTTP server on a fixed local port.
-const EXTERNAL_SERVER_SUITES = new Set([
-  'abby-context.audit.mjs',
-  'd1-watch.local.mjs',
-  'wallet.local.mjs',
-])
+const EXTERNAL_SERVER_SUITES = new Set([])
 
 // PostgreSQL 17 integration suites executed sequentially under `--db`.
 const DB_SUITES = new Set([
-  'adaptive-postgres.local.mjs',
   'appointments-calendar.local.mjs',
   'auth-account-privacy.local.mjs',
   'auth-google-oidc.local.mjs',
   'auth-ops.local.mjs',
   'auth-password-security.local.mjs',
+  'byok.local.mjs',
   'calendar-watch.local.mjs',
   'demo-mode-flows.local.mjs',
   'demo-mode-readiness.local.mjs',
-  'finance-adaptive.local.mjs',
-  'finance-follow-up.local.mjs',
-  'finance-genui-api.local.mjs',
-  'finance-group-discovery.local.mjs',
-  'finance-legacy-recheck.local.mjs',
-  'finance-notice-context.local.mjs',
-  'finance-uc-samples.local.mjs',
-  'home-postgres-boost.local.mjs',
-  'inbox-batch.local.mjs',
+  'mcp-hub.local.mjs',
   'migrations.local.mjs',
-  'payments.mjs',
+  'notification-click.local.mjs',
   'proactive-runtime.local.mjs',
-  'repayment-demo.local.mjs',
-  'repayment.local.mjs',
-  'workshop-proactive.local.mjs',
-  'workshop.local.mjs',
+  'study-expenses-watchers.local.mjs',
 ])
 
 function parseArgs(argv) {
@@ -95,22 +79,17 @@ async function discoverSuites() {
 
 function buildEnv(mode) {
   if (mode === 'unit') {
-    return {
-      ...process.env,
-      PAPA_WORKER: '0',
-    }
+    return { ...process.env, PAPA_WORKER: '0' }
   }
   const databaseUrl = process.env.DATABASE_URL || DEFAULT_DATABASE_URL
   return {
     ...process.env,
     DATABASE_URL: databaseUrl,
     MIGRATION_DATABASE_URL: process.env.MIGRATION_DATABASE_URL || databaseUrl,
-    ADAPTIVE_TEST_DATABASE_URL: process.env.ADAPTIVE_TEST_DATABASE_URL || databaseUrl,
     CALENDAR_TEST_DATABASE_URL: process.env.CALENDAR_TEST_DATABASE_URL || databaseUrl,
     AUTH_OPS_TEST_DATABASE_URL: process.env.AUTH_OPS_TEST_DATABASE_URL || databaseUrl,
     CALENDAR_WATCH_TEST_DATABASE_URL: process.env.CALENDAR_WATCH_TEST_DATABASE_URL || databaseUrl,
     DEMO_TEST_DATABASE_URL: process.env.DEMO_TEST_DATABASE_URL || databaseUrl,
-    FINANCE_TEST_ISOLATED: process.env.FINANCE_TEST_ISOLATED || '1',
   }
 }
 

@@ -40,15 +40,13 @@ export {
 } from './attention-gate.ts'
 
 export {
-  computeRealFreeToSpend,
-  runWalletShoppingWorkshopRipple,
+  runStudyDeadlineRipple,
+  runExpenseBudgetRipple,
   runCalendarCommuteRainCascade,
-  runRepaymentLiquidityUnlock,
+  runWatcherTriggeredRipple,
   runMemoryCascade,
   purgeMemoryDerivedData,
   processSignal,
-  type FreeToSpendSnapshot,
-  type FreeToSpendOverrides,
 } from './ripple-engine.ts'
 
 export {
@@ -59,5 +57,5 @@ export {
 } from './briefing.ts'
 
 export { registerProactiveSse, type RegisterProactiveSseOptions } from './sse.ts'
-
 export { registerProactiveModule, type RegisterProactiveOptions } from './routes.ts'
+export { registerWatchersModule, runWatcherById, WATCHER_POLL_QUEUE } from './watchers.ts'

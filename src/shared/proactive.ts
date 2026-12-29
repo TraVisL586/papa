@@ -14,15 +14,18 @@ export const L3_HARD_LOCKED_ACTIONS = [
   'calendar_external_write',
   'external_call_or_message',
   'account_delete',
+  'mcp_l3_tool_call',
+  'os_external_action',
 ] as const
 export const HardLockedActionSchema = z.enum(L3_HARD_LOCKED_ACTIONS)
 export type HardLockedAction = z.infer<typeof HardLockedActionSchema>
 
 export const LIFE_DOMAINS = [
   'finance',
-  'shopping',
   'personal',
-  'workshop',
+  'study',
+  'mcp',
+  'os',
   'memory',
   'system',
 ] as const
@@ -60,10 +63,10 @@ export const AttentionDecisionSchema = z.enum(ATTENTION_DECISIONS)
 export type AttentionDecision = z.infer<typeof AttentionDecisionSchema>
 
 export const DEMO_SCENARIO_IDS = [
-  'proactive-triage',
-  'genui-shopping',
-  'hitl-calendar',
-  'adaptive-memory',
+  'study-calendar-triage',
+  'expense-budget-guard',
+  'mcp-hitl-safety',
+  'adaptive-watcher-memory',
 ] as const
 export const DemoScenarioIdSchema = z.enum(DEMO_SCENARIO_IDS)
 export type DemoScenarioId = z.infer<typeof DemoScenarioIdSchema>
@@ -107,7 +110,7 @@ export type LifeSignal = z.infer<typeof LifeSignalSchema>
 export const AutonomyPolicySchema = z
   .object({
     ownerId: z.string().min(1).max(128),
-    actionClass: z.string().trim().min(1).max(80),
+    actionClass: z.string().trim().min(1).max(120),
     label: z.string().trim().min(1).max(120).optional(),
     domain: LifeDomainSchema.optional(),
     mode: AutonomyModeSchema,
@@ -128,7 +131,7 @@ export const ActionLedgerItemSchema = z
     id: z.string().uuid(),
     ownerId: z.string().min(1).max(128),
     signalId: z.string().uuid().nullable(),
-    actionClass: z.string().trim().min(1).max(80),
+    actionClass: z.string().trim().min(1).max(120),
     tier: AutonomyTierSchema,
     status: ActionStatusSchema,
     riskLevel: RiskLevelSchema,
@@ -152,7 +155,7 @@ export type ActionLedgerItem = z.infer<typeof ActionLedgerItemSchema>
 export const BriefingItemSchema = z
   .object({
     id: z.string().uuid(),
-    actionClass: z.string().trim().min(1).max(80),
+    actionClass: z.string().trim().min(1).max(120),
     tier: AutonomyTierSchema,
     status: ActionStatusSchema,
     riskLevel: RiskLevelSchema,
@@ -176,16 +179,20 @@ export const BriefingPulseSchema = z
     pendingDecisions: z.number().int().nonnegative(),
     autoActedToday: z.number().int().nonnegative(),
     eventsToday: z.number().int().nonnegative(),
+    upcomingDeadlines72h: z.number().int().nonnegative().default(0),
+    connectedMcpServers: z.number().int().nonnegative().default(0),
+    activeWatchers: z.number().int().nonnegative().default(0),
     safeUntilDate: z.string().max(40).nullable(),
     silentPreventedToday: z.number().int().nonnegative(),
     freeToSpendVnd: z.number().int().safe().nullable().optional(),
+    budgetUtilizationPct: z.number().min(0).max(999).nullable().optional(),
   })
   .strict()
 export type BriefingPulse = z.infer<typeof BriefingPulseSchema>
 
 export const PromotionOfferSchema = z
   .object({
-    actionClass: z.string().trim().min(1).max(80),
+    actionClass: z.string().trim().min(1).max(120),
     label: z.string().trim().min(1).max(120),
     consecutiveApproved: z.number().int().nonnegative(),
     offeredAt: z.string().datetime({ offset: true }),
@@ -268,7 +275,7 @@ export type ActionDismissRequest = z.infer<typeof ActionDismissRequestSchema>
 
 export const UpdateAutonomyRequestSchema = z
   .object({
-    actionClass: z.string().trim().min(1).max(80).default('__default__'),
+    actionClass: z.string().trim().min(1).max(120).default('__default__'),
     mode: AutonomyModeSchema.optional(),
     constraints: z.record(z.unknown()).optional(),
     quietHours: QuietHoursSchema.optional(),
@@ -289,30 +296,23 @@ export type ActionClassDefinition = {
 
 export const ACTION_CLASS_CATALOG: readonly ActionClassDefinition[] = [
   {
-    actionClass: 'wallet_shortfall_plan',
-    label: 'Cân đối hụt ngân sách chéo miền',
+    actionClass: 'study_block_plan',
+    label: 'Gợi ý khung giờ ôn tập trước deadline',
+    domain: 'study',
+    defaultMode: 'prepare',
+    hardLocked: false,
+  },
+  {
+    actionClass: 'expense_budget_guard',
+    label: 'Cảnh báo vượt ngưỡng ngân sách tháng',
     domain: 'finance',
     defaultMode: 'prepare',
     hardLocked: false,
   },
   {
-    actionClass: 'repayment_reminder',
-    label: 'Đối soát & nhắc khoản cần thu',
+    actionClass: 'bill_reminder',
+    label: 'Nhắc hóa đơn định kỳ sắp đến hạn',
     domain: 'finance',
-    defaultMode: 'prepare',
-    hardLocked: false,
-  },
-  {
-    actionClass: 'repayment_unlock',
-    label: 'Mở lại kế hoạch khi đủ ngân sách',
-    domain: 'finance',
-    defaultMode: 'prepare',
-    hardLocked: false,
-  },
-  {
-    actionClass: 'shopping_branch_swap',
-    label: 'Đổi chi nhánh / cập nhật giá giỏ hàng',
-    domain: 'shopping',
     defaultMode: 'prepare',
     hardLocked: false,
   },
@@ -324,10 +324,17 @@ export const ACTION_CLASS_CATALOG: readonly ActionClassDefinition[] = [
     hardLocked: false,
   },
   {
-    actionClass: 'watch_archive',
-    label: 'Dọn theo dõi workshop / tồn kho hết hạn',
-    domain: 'workshop',
-    defaultMode: 'auto_with_undo',
+    actionClass: 'watcher_alert',
+    label: 'Thông báo từ Proactive Watcher tùy chỉnh',
+    domain: 'system',
+    defaultMode: 'prepare',
+    hardLocked: false,
+  },
+  {
+    actionClass: 'mcp_l1_action',
+    label: 'Thao tác MCP mức L1 (tạo nháp / ghi chú cục bộ)',
+    domain: 'mcp',
+    defaultMode: 'prepare',
     hardLocked: false,
   },
   {
@@ -345,20 +352,6 @@ export const ACTION_CLASS_CATALOG: readonly ActionClassDefinition[] = [
     hardLocked: false,
   },
   {
-    actionClass: 'stripe_checkout',
-    label: 'Thanh toán Stripe (Khóa L3)',
-    domain: 'finance',
-    defaultMode: 'prepare',
-    hardLocked: true,
-  },
-  {
-    actionClass: 'pretix_submit',
-    label: 'Đăng ký vé Pretix (Khóa L3)',
-    domain: 'workshop',
-    defaultMode: 'prepare',
-    hardLocked: true,
-  },
-  {
     actionClass: 'calendar_external_write',
     label: 'Ghi / sửa Google Calendar (Khóa L3)',
     domain: 'personal',
@@ -373,6 +366,34 @@ export const ACTION_CLASS_CATALOG: readonly ActionClassDefinition[] = [
     hardLocked: true,
   },
   {
+    actionClass: 'mcp_l3_tool_call',
+    label: 'Công cụ MCP rủi ro cao: gửi / xóa / thanh toán (Khóa L3)',
+    domain: 'mcp',
+    defaultMode: 'prepare',
+    hardLocked: true,
+  },
+  {
+    actionClass: 'os_external_action',
+    label: 'Thực thi / mở ứng dụng OS bên ngoài (Khóa L3)',
+    domain: 'os',
+    defaultMode: 'prepare',
+    hardLocked: true,
+  },
+  {
+    actionClass: 'stripe_checkout',
+    label: 'Thanh toán Stripe (Khóa L3)',
+    domain: 'finance',
+    defaultMode: 'prepare',
+    hardLocked: true,
+  },
+  {
+    actionClass: 'pretix_submit',
+    label: 'Đăng ký vé ngoài hệ thống (Khóa L3)',
+    domain: 'system',
+    defaultMode: 'prepare',
+    hardLocked: true,
+  },
+  {
     actionClass: 'account_delete',
     label: 'Xóa tài khoản & toàn bộ dữ liệu (Khóa L3)',
     domain: 'system',
@@ -381,6 +402,9 @@ export const ACTION_CLASS_CATALOG: readonly ActionClassDefinition[] = [
   },
 ] as const
 
-export function isHardLockedActionClass(actionClass: string): actionClass is HardLockedAction {
-  return (L3_HARD_LOCKED_ACTIONS as readonly string[]).includes(actionClass)
+export function isHardLockedActionClass(actionClass: string): boolean {
+  return (
+    (L3_HARD_LOCKED_ACTIONS as readonly string[]).includes(actionClass) ||
+    actionClass.startsWith('mcp_l3:')
+  )
 }

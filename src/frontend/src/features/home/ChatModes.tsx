@@ -3,10 +3,10 @@ import { Icon } from '../../shared/ui/Icon'
 import './chat-modes.css'
 
 export const chatModes = {
-  shopping: { label: 'Mua sắm', icon: 'bag', page: '/mua-sam' },
-  finance: { label: 'Tài chính', icon: 'wallet', page: '/tai-chinh' },
-  personal: { label: 'Cá nhân', icon: 'person', page: '/ca-nhan' },
-  workshop: { label: 'Sự kiện', icon: 'ticket', page: '/workshop' },
+  personal: { label: 'Lịch cá nhân', icon: 'person', page: '/ca-nhan' },
+  study: { label: 'Học tập (.ics)', icon: 'calendar', page: '/hoc-tap' },
+  expenses: { label: 'Chi tiêu', icon: 'wallet', page: '/chi-tieu' },
+  hub: { label: 'BYOK & MCP Hub', icon: 'settings', page: '/ket-noi' },
 } as const
 
 export type ChatMode = keyof typeof chatModes
@@ -16,26 +16,36 @@ const quickSpaces: ReadonlyArray<{
   items: ReadonlyArray<{ mode: ChatMode; title: string; subtitle: string; page: string }>
 }> = [
   {
-    group: 'Không gian của bạn',
+    group: 'Không gian cá nhân',
     items: [
-      { mode: 'personal', title: 'Cá nhân', subtitle: 'Lịch & cuộc hẹn', page: '/ca-nhan' },
-      { mode: 'finance', title: 'Tài chính', subtitle: 'Ví & chi tiêu', page: '/tai-chinh' },
+      {
+        mode: 'personal',
+        title: 'Lịch cá nhân',
+        subtitle: 'Google Calendar & thời tiết',
+        page: '/ca-nhan',
+      },
+      {
+        mode: 'expenses',
+        title: 'Chi tiêu & Hóa đơn',
+        subtitle: 'Sổ thực tế & hạn mức',
+        page: '/chi-tieu',
+      },
     ],
   },
   {
-    group: 'Dịch vụ tích hợp',
+    group: 'Mở rộng & AI-Native',
     items: [
       {
-        mode: 'shopping',
-        title: 'Mua sắm · Abby',
-        subtitle: 'Nguyên liệu & giỏ',
-        page: '/mua-sam',
+        mode: 'study',
+        title: 'Học tập (.ics)',
+        subtitle: 'Courses UIT / Moodle',
+        page: '/hoc-tap',
       },
       {
-        mode: 'workshop',
-        title: 'Sự kiện',
-        subtitle: 'Đăng ký tham gia sự kiện - Pretix',
-        page: '/workshop',
+        mode: 'hub',
+        title: 'BYOK & MCP Hub',
+        subtitle: 'Keys, Spotify, OS, Zalo',
+        page: '/ket-noi',
       },
     ],
   },
@@ -115,7 +125,7 @@ export function ChatModes({
 
   return (
     <>
-      <nav className="chat-mode-groups" aria-label="Không gian và dịch vụ tích hợp">
+      <nav className="chat-mode-groups" aria-label="Không gian và kết nối mở rộng">
         {quickSpaces.map((section) => (
           <div key={section.group} className="chat-mode-group">
             <span className="chat-mode-group-label">{section.group}</span>

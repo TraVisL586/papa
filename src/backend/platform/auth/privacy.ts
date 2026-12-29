@@ -18,6 +18,18 @@ const proactiveOwnerTables = [
   'proactive_briefings',
   'proactive_attention_log',
 ] as const
+const v2OwnerTables = [
+  'owner_ai_providers',
+  'mcp_servers',
+  'mcp_tool_cache',
+  'mcp_tool_policies',
+  'study_ics_feeds',
+  'study_deadlines',
+  'expense_entries',
+  'recurring_bills',
+  'monthly_budgets',
+  'proactive_watchers',
+] as const
 const recipientTables = [
   'agent_conversation_summaries',
   'agent_chat_turns',
@@ -128,7 +140,12 @@ export async function allowMemory(
   return account?.ai_memory_enabled ?? !requireAccount
 }
 
-export async function setMemory(pool: Pool, owner: string, enabled: boolean) {
+export async function setMemory(
+  pool: Pool,
+  owner: string,
+  enabled: boolean,
+  onMemoryDisabledInTx?: (client: PoolClient, ownerId: string) => Promise<void>,
+) {
   await transaction(pool, async (client: PoolClient) => {
     await client.query('SELECT id FROM app_accounts WHERE id=$1 FOR UPDATE', [owner])
     const result = await client.query(
@@ -146,7 +163,7 @@ export async function setMemory(pool: Pool, owner: string, enabled: boolean) {
       } = await client.query<{ present: boolean }>(
         "SELECT to_regclass('pgboss.job') IS NOT NULL AS present",
       )
-      if (queue.present)
+      if (queue.present) {
         await client.query(
           `DELETE FROM pgboss.job WHERE data->>'ownerId'=$1 AND name=ANY($2::text[])`,
           [
@@ -160,11 +177,24 @@ export async function setMemory(pool: Pool, owner: string, enabled: boolean) {
             ],
           ],
         )
+        await client.query(
+          `DELETE FROM pgboss.job
+           WHERE data->>'ownerId'=$1 AND name='papa-signal-dispatch'
+             AND EXISTS (
+               SELECT 1 FROM life_signals s
+               WHERE s.id::text = pgboss.job.data->>'signalId'
+                 AND s.owner_id = $1
+                 AND (s.domain = 'memory' OR s.signal_type LIKE 'memory.%')
+             )`,
+          [owner],
+        )
+      }
       await client.query(
         `UPDATE app_background_runs SET state='cancelled', reason='memory-disabled', updated_at=now()
         WHERE owner_id=$1 AND kind='adaptive-review' AND state IN ('queued','running')`,
         [owner],
       )
+      await onMemoryDisabledInTx?.(client, owner)
     }
   })
 }
@@ -184,6 +214,9 @@ async function readAccountData(db: PoolClient, owner: string) {
   const result: Record<string, unknown> = {}
   const omissions = [
     'refresh_token_ciphertext',
+    'api_key_ciphertext',
+    'headers_ciphertext',
+    'env_ciphertext',
     'pretix_order_secret',
     'stripe_checkout_session_id',
     'stripe_checkout_url',
@@ -198,11 +231,20 @@ async function readAccountData(db: PoolClient, owner: string) {
       tables: recipientTables.filter((table) => table !== 'appointment_calendar_authorizations'),
       key: 'recipient',
     },
-    { tables: [...memoryTables, ...proactiveOwnerTables, 'app_background_runs'], key: 'owner_id' },
+    {
+      tables: [...memoryTables, ...proactiveOwnerTables, ...v2OwnerTables, 'app_background_runs'],
+      key: 'owner_id',
+    },
     { tables: ['app_account_policy_events'], key: 'account_id' },
   ] as const
   for (const { tables, key } of groups) {
     for (const table of tables) {
+      const {
+        rows: [present],
+      } = await db.query<{ exists: boolean }>('SELECT to_regclass($1) IS NOT NULL AS exists', [
+        `public.${table}`,
+      ])
+      if (!present?.exists) continue
       const { rows } = await db.query<{ item: unknown }>(
         `SELECT to_jsonb(record) - $2::text[] AS item FROM ${table} record WHERE ${key}=$1`,
         [owner, omissions],
@@ -302,8 +344,21 @@ async function purgeAccountWorkspace(client: PoolClient, owner: string) {
     OR id IN (SELECT queue_job_id FROM app_background_runs WHERE owner_id=$2)`,
       [owner, owner],
     )
-  for (const table of [...memoryTables, ...proactiveOwnerTables, 'app_background_runs'])
-    await client.query(`DELETE FROM ${table} WHERE owner_id=$1`, [owner])
+  for (const table of [
+    ...memoryTables,
+    ...proactiveOwnerTables,
+    ...v2OwnerTables,
+    'app_background_runs',
+  ]) {
+    const {
+      rows: [present],
+    } = await client.query<{ exists: boolean }>('SELECT to_regclass($1) IS NOT NULL AS exists', [
+      `public.${table}`,
+    ])
+    if (present?.exists) {
+      await client.query(`DELETE FROM ${table} WHERE owner_id=$1`, [owner])
+    }
+  }
   await client.query(
     'DELETE FROM finance_repayment_decisions WHERE case_id IN (SELECT id FROM finance_repayment_cases WHERE recipient=$1)',
     [owner],

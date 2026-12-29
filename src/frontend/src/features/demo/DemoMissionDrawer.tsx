@@ -6,6 +6,8 @@ import type { DemoScenarioId } from '../../shared/proactive/types'
 import { useUndoToast } from '../../shared/proactive/UndoToast'
 import { Icon } from '../../shared/ui/Icon'
 
+export type V2CanvasTab = 'calendar' | 'study' | 'expenses' | 'hub' | 'ops'
+
 interface DemoMission {
   id: DemoScenarioId
   titleEn: string
@@ -13,55 +15,52 @@ interface DemoMission {
   descEn: string
   descVi: string
   route: string
-  canvas?: 'shopping' | 'finance' | 'calendar' | 'workshop' | 'ops'
+  canvas?: V2CanvasTab
 }
 
 const MISSIONS: DemoMission[] = [
   {
-    id: 'proactive-triage',
-    titleEn: 'Proactive Inbox & Ripple Triage',
-    titleVi: 'Tổng hợp chủ động & Duyệt theo lô',
-    descEn:
-      'Triggers a cashflow shortfall ripple + 72h repayment L1 batch cards + silent log proof.',
-    descVi: 'Tạo cảnh báo hụt ngân sách liên miền + thẻ L1 duyệt theo lô + bằng chứng im lặng.',
+    id: 'study-calendar-triage',
+    titleEn: 'Study .ics × Calendar Free-Slot Triage',
+    titleVi: 'Deadline .ics × Lịch trống cá nhân',
+    descEn: 'Seeds UIT Moodle .ics deadlines, finds free slots, and creates batch L1 triage cards.',
+    descVi: 'Tạo deadline .ics kiểu Courses UIT, tìm khung giờ trống và thẻ L1 duyệt nhanh.',
     route: '/',
-    canvas: 'finance',
+    canvas: 'study',
   },
   {
-    id: 'genui-shopping',
-    titleEn: 'Duet Shopping & L2 Auto-Undo',
-    titleVi: 'Duet Mua sắm & Tự xử lý kèm Hoàn tác',
-    descEn:
-      'Seeds a brownie cart with an L2 branch restock swap and active 24h Undo handle via SSE.',
-    descVi: 'Tạo giỏ brownie kèm đổi chi nhánh tự động L2 và nút Hoàn tác 24h đẩy qua SSE.',
+    id: 'expense-budget-guard',
+    titleEn: 'Personal Budget 88% & Bill Guard',
+    titleVi: 'Cảnh báo ngân sách 88% & Hóa đơn',
+    descEn: 'Seeds real-schema expenses over 80% budget plus a recurring bill due in 48 hours.',
+    descVi: 'Tạo giao dịch chi tiêu thực vượt 80% hạn mức và hóa đơn định kỳ sắp đến hạn.',
     route: '/',
-    canvas: 'shopping',
+    canvas: 'expenses',
   },
   {
-    id: 'hitl-calendar',
-    titleEn: 'Quiet Hours, Live Call & L3 Safety',
-    titleVi: 'Giờ yên lặng, Cuộc gọi khẩn & Khóa L3',
-    descEn:
-      'Shows meeting deferral, urgent rain departure breakthrough, and hard-locked L3 confirmation.',
-    descVi: 'Hiển thị hoãn khi đang họp, báo gấp trời mưa và thẻ khóa cứng L3 ghi lịch ngoài.',
+    id: 'mcp-hitl-safety',
+    titleEn: 'Quiet Hours, L2 Undo & L3 Hard-Lock',
+    titleVi: 'Giờ yên lặng, L2 Hoàn tác & Khóa L3',
+    descEn: 'Meeting deferral + urgent rain +15m L2 buffer + L3 locked Calendar/Zalo confirmation.',
+    descVi: 'Hoãn nhiễu khi họp, đệm mưa L2 kèm Hoàn tác và khóa L3 gửi tin Zalo / ghi lịch.',
     route: '/',
-    canvas: 'calendar',
+    canvas: 'hub',
   },
   {
-    id: 'adaptive-memory',
-    titleEn: 'Memory Cascade & Earned Autonomy',
-    titleVi: 'Lan truyền bộ nhớ & Tự chủ tích lũy',
-    descEn: 'Seeds baking preference memory + matched workshop card + L1→L2 promotion offer.',
-    descVi: 'Tạo sở thích làm bánh + gợi ý sự kiện phù hợp + đề nghị nâng quyền L1→L2.',
+    id: 'adaptive-watcher-memory',
+    titleEn: 'Custom Watcher, Memory & Promotion',
+    titleVi: 'Watcher tùy chỉnh, Bộ nhớ & Thăng hạng L2',
+    descEn: 'Seeds a proactive watcher, learned preference, and L1→L2 earned autonomy chip.',
+    descVi: 'Tạo Proactive Watcher tùy chỉnh, bộ nhớ học được và đề xuất thăng hạng L1→L2.',
     route: '/',
-    canvas: 'workshop',
+    canvas: 'ops',
   },
 ]
 
 export default function DemoMissionDrawer({
   onSelectCanvas,
 }: {
-  onSelectCanvas?: (tab: 'shopping' | 'finance' | 'calendar' | 'workshop' | 'ops') => void
+  onSelectCanvas?: (tab: V2CanvasTab) => void
 }) {
   const { pushToast } = useUndoToast()
   const confirm = useConfirmDialog()
@@ -76,8 +75,8 @@ export default function DemoMissionDrawer({
       setActiveId(mission.id)
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       window.dispatchEvent(new Event('papa:attention-refresh'))
-      window.dispatchEvent(new Event('papa:cart-refresh'))
-      window.dispatchEvent(new Event('papa:wallet-refresh'))
+      window.dispatchEvent(new Event('papa:study-refresh'))
+      window.dispatchEvent(new Event('papa:expenses-refresh'))
       window.dispatchEvent(new Event('papa:calendar-refresh'))
       navigate(mission.route)
       if (mission.canvas && onSelectCanvas) onSelectCanvas(mission.canvas)
@@ -113,8 +112,8 @@ export default function DemoMissionDrawer({
       setActiveId(null)
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       window.dispatchEvent(new Event('papa:attention-refresh'))
-      window.dispatchEvent(new Event('papa:cart-refresh'))
-      window.dispatchEvent(new Event('papa:wallet-refresh'))
+      window.dispatchEvent(new Event('papa:study-refresh'))
+      window.dispatchEvent(new Event('papa:expenses-refresh'))
       window.dispatchEvent(new Event('papa:calendar-refresh'))
       pushToast({
         title: 'Đã đặt lại môi trường Demo',
