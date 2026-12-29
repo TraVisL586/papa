@@ -1377,6 +1377,17 @@ test(
       },
     })
     assert.equal(subscription.statusCode, 204)
+    const autonomyOff = await app.inject({
+      method: 'PATCH',
+      url: '/api/autonomy',
+      headers: { cookie },
+      payload: {
+        actionClass: '__default__',
+        quietHours: { enabled: false, start: '22:00', end: '07:00', tz: 'Asia/Ho_Chi_Minh' },
+        dailyPushCap: 50,
+      },
+    })
+    assert.equal(autonomyOff.statusCode, 200)
     const sampleAppointment = first.json().events.find((event) => event.id === 'youth-house')
     const sampleId = sampleAppointment.casePath.split('/').at(-1)
     const caseUrl = `/api/appointments/cases/${sampleId}`
