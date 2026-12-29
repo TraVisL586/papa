@@ -1,0 +1,375 @@
+import { execFile, spawn } from 'node:child_process'
+import readline from 'node:readline'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
+
+// Persistent PowerShell UIA worker eliminates ~550ms cold-start + Add-Type compilation per call.
+const UIA_HOST_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Win32Papa {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+}
+"@
+$walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+
+function Get-ActiveWin {
+  $h = [Win32Papa]::GetForegroundWindow()
+  $sb = New-Object System.Text.StringBuilder 512
+  [void][Win32Papa]::GetWindowText($h, $sb, $sb.Capacity)
+  $pidOut = [uint32]0
+  [void][Win32Papa]::GetWindowThreadProcessId($h, [ref]$pidOut)
+  $proc = Get-Process -Id $pidOut -ErrorAction SilentlyContinue
+  $rect = New-Object Win32Papa+RECT
+  [void][Win32Papa]::GetWindowRect($h, [ref]$rect)
+  return @{
+    supported = $true
+    platform = 'win32'
+    title = $sb.ToString()
+    processName = if ($proc) { $proc.ProcessName } else { 'unknown' }
+    pid = [int]$pidOut
+    bounds = @{ x = $rect.Left; y = $rect.Top; width = ($rect.Right - $rect.Left); height = ($rect.Bottom - $rect.Top) }
+    capturedAt = (Get-Date).ToUniversalTime().ToString('o')
+  }
+}
+
+function Get-UiTree($maxDepth, $maxNodes) {
+  $hwnd = [Win32Papa]::GetForegroundWindow()
+  $root = if ($hwnd -ne [IntPtr]::Zero) {
+    [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  } else {
+    [System.Windows.Automation.AutomationElement]::RootElement
+  }
+  $nodes = New-Object System.Collections.Generic.List[object]
+  $queue = New-Object System.Collections.Generic.Queue[object]
+  $queue.Enqueue(@{ el = $root; depth = 0 })
+
+  while ($queue.Count -gt 0 -and $nodes.Count -lt $maxNodes) {
+    $item = $queue.Dequeue()
+    $el = $item.el
+    $d = $item.depth
+    try {
+      $c = $el.Current
+      $isPw = $c.IsPassword
+      $name = if ($isPw) { '[REDACTED_PASSWORD]' } else { [string]$c.Name }
+      if ($name.Length -gt 120) { $name = $name.Substring(0, 120) }
+      $ctrl = [string]$c.ControlType.ProgrammaticName
+      if ($ctrl.StartsWith('ControlType.')) { $ctrl = $ctrl.Substring(12) }
+      $nodes.Add(@{
+        depth = $d
+        control = $ctrl
+        name = $name
+        automationId = if ($isPw) { '' } else { [string]$c.AutomationId }
+        enabled = [bool]$c.IsEnabled
+        isPassword = [bool]$isPw
+      })
+      if ($d -lt $maxDepth) {
+        $child = $walker.GetFirstChild($el)
+        while ($child -ne $null -and $queue.Count -lt ($maxNodes * 2)) {
+          $queue.Enqueue(@{ el = $child; depth = ($d + 1) })
+          $child = $walker.GetNextSibling($child)
+        }
+      }
+    } catch {
+      continue
+    }
+  }
+  return @{
+    supported = $true
+    platform = 'win32'
+    windowName = [string]$root.Current.Name
+    nodeCount = $nodes.Count
+    maxDepth = $maxDepth
+    nodes = $nodes
+    capturedAt = (Get-Date).ToUniversalTime().ToString('o')
+  }
+}
+
+[Console]::Out.WriteLine('{"ready":true}')
+[Console]::Out.Flush()
+
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  if ([string]::IsNullOrWhiteSpace($line)) { continue }
+  try {
+    $req = $line | ConvertFrom-Json
+    $id = $req.id
+    $op = $req.op
+    if ($op -eq 'quit') { break }
+    $data = $null
+    if ($op -eq 'active_window') {
+      $data = Get-ActiveWin
+    } elseif ($op -eq 'ui_tree') {
+      $d = [Math]::Min(6, [Math]::Max(1, [int]($req.maxDepth)))
+      $l = [Math]::Min(150, [Math]::Max(10, [int]($req.maxNodes)))
+      $data = Get-UiTree $d $l
+    } elseif ($op -eq 'list_windows') {
+      $lim = [Math]::Min(50, [Math]::Max(1, [int]($req.limit)))
+      $wins = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } |
+        Select-Object -First $lim @{n='title';e={$_.MainWindowTitle}}, @{n='processName';e={$_.ProcessName}}, @{n='pid';e={$_.Id}})
+      $data = @{
+        supported = $true
+        platform = 'win32'
+        count = $wins.Count
+        windows = $wins
+        capturedAt = (Get-Date).ToUniversalTime().ToString('o')
+      }
+    } elseif ($op -eq 'read_clipboard') {
+      $maxC = [Math]::Min(8000, [Math]::Max(100, [int]($req.maxChars)))
+      $txt = Get-Clipboard -Raw -ErrorAction SilentlyContinue
+      if ($null -eq $txt) { $txt = '' }
+      $trunc = $txt.Length -gt $maxC
+      if ($trunc) { $txt = $txt.Substring(0, $maxC) }
+      $data = @{ supported = $true; text = $txt; length = $txt.Length; truncated = $trunc }
+    } else {
+      throw "Unknown op: $op"
+    }
+    $out = @{ id = $id; ok = $true; data = $data } | ConvertTo-Json -Compress -Depth 6
+    [Console]::Out.WriteLine($out)
+    [Console]::Out.Flush()
+  } catch {
+    $errOut = @{ id = $id; ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress
+    [Console]::Out.WriteLine($errOut)
+    [Console]::Out.Flush()
+  }
+}
+`
+
+let hostProc = null
+let hostReadyPromise = null
+let hostRl = null
+let nextReqId = 1
+const pendingReqs = new Map()
+
+export function ensureUiaHost() {
+  if (process.platform !== 'win32') return Promise.resolve(false)
+  if (hostReadyPromise && hostProc && !hostProc.killed && hostProc.exitCode === null) {
+    return hostReadyPromise
+  }
+
+  hostReadyPromise = new Promise((resolve) => {
+    const encoded = Buffer.from(UIA_HOST_SCRIPT, 'utf16le').toString('base64')
+    const proc = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      {
+        stdio: ['pipe', 'pipe', 'ignore'],
+        windowsHide: true,
+      },
+    )
+    hostProc = proc
+    const rl = readline.createInterface({ input: proc.stdout })
+    hostRl = rl
+    let settled = false
+    const readyTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true
+        resolve(false)
+      }
+    }, 10_000)
+
+    rl.on('line', (line) => {
+      const trimmed = line.trim()
+      if (!trimmed) return
+      try {
+        const msg = JSON.parse(trimmed)
+        if (!settled && msg.ready) {
+          settled = true
+          clearTimeout(readyTimer)
+          resolve(true)
+          return
+        }
+        const handler = pendingReqs.get(msg.id)
+        if (handler) {
+          pendingReqs.delete(msg.id)
+          clearTimeout(handler.timer)
+          if (msg.ok) handler.resolve(msg.data)
+          else handler.reject(new Error(msg.error || 'UIA host error'))
+        }
+      } catch {
+        // Ignore malformed non-JSON line.
+      }
+    })
+
+    const cleanup = () => {
+      clearTimeout(readyTimer)
+      if (!settled) {
+        settled = true
+        resolve(false)
+      }
+      for (const [, h] of pendingReqs) {
+        clearTimeout(h.timer)
+        h.reject(new Error('UIA host exited'))
+      }
+      pendingReqs.clear()
+      hostProc = null
+      hostRl = null
+      hostReadyPromise = null
+    }
+    proc.on('exit', cleanup)
+    proc.on('error', cleanup)
+  })
+  return hostReadyPromise
+}
+
+export async function closeUiaHost() {
+  const proc = hostProc
+  if (!proc) return
+  try {
+    if (proc.stdin.writable) {
+      proc.stdin.write('{"op":"quit"}\n')
+      proc.stdin.end()
+    }
+  } catch {
+    // Ignore write error during shutdown.
+  }
+  await new Promise((resolve) => {
+    const t = setTimeout(() => {
+      try {
+        proc.kill()
+      } catch {
+        // ignore
+      }
+      resolve()
+    }, 800)
+    proc.once('exit', () => {
+      clearTimeout(t)
+      resolve()
+    })
+  })
+  hostRl?.close()
+  hostRl = null
+  hostProc = null
+  hostReadyPromise = null
+}
+
+async function sendHostOp(payload, timeoutMs = 6000) {
+  const ok = await ensureUiaHost()
+  if (!ok || !hostProc?.stdin.writable) {
+    throw new Error('Persistent UIA host unavailable')
+  }
+  const id = nextReqId++
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingReqs.delete(id)
+      reject(new Error(`UIA host timeout for op=${payload.op}`))
+    }, timeoutMs)
+    pendingReqs.set(id, { resolve, reject, timer })
+    hostProc.stdin.write(`${JSON.stringify({ id, ...payload })}\n`)
+  })
+}
+
+async function runPowerShellJson(script, timeoutMs = 8000) {
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+    { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+  )
+  const trimmed = stdout.trim()
+  if (!trimmed) return null
+  return JSON.parse(trimmed)
+}
+
+export async function getActiveWindow() {
+  if (process.platform !== 'win32') {
+    return {
+      supported: false,
+      platform: process.platform,
+      message: 'Native Windows UIA active-window inspection requires Windows 10/11.',
+    }
+  }
+  return sendHostOp({ op: 'active_window' })
+}
+
+export async function listVisibleWindows(limit = 20) {
+  if (process.platform !== 'win32') {
+    return { supported: false, platform: process.platform, windows: [] }
+  }
+  return sendHostOp({ op: 'list_windows', limit: Math.min(50, Math.max(1, Number(limit) || 20)) })
+}
+
+/**
+ * Captures a bounded Windows UI Automation accessibility tree for the foreground window.
+ * Automatically redacts password controls so credentials never leave the OS boundary.
+ */
+export async function captureWindowsUiaSnapshot({ maxDepth = 4, maxNodes = 80 } = {}) {
+  if (process.platform !== 'win32') {
+    return { supported: false, platform: process.platform, nodes: [], nodeCount: 0 }
+  }
+  return sendHostOp({
+    op: 'ui_tree',
+    maxDepth: Math.min(6, Math.max(1, Number(maxDepth) || 4)),
+    maxNodes: Math.min(150, Math.max(10, Number(maxNodes) || 80)),
+  })
+}
+
+export async function readClipboardText(maxChars = 4000) {
+  if (process.platform !== 'win32') return { supported: false, text: '' }
+  return sendHostOp({
+    op: 'read_clipboard',
+    maxChars: Math.min(8000, Math.max(100, Number(maxChars) || 4000)),
+  })
+}
+
+export async function writeClipboardText(text) {
+  if (process.platform !== 'win32') return { supported: false, ok: false }
+  const b64 = Buffer.from(String(text ?? '').slice(0, 8000), 'utf8').toString('base64')
+  const script = `
+$bytes = [Convert]::FromBase64String('${b64}')
+$val = [Text.Encoding]::UTF8.GetString($bytes)
+Set-Clipboard -Value $val
+[PSCustomObject]@{ ok = $true; length = $val.Length } | ConvertTo-Json -Compress
+`
+  return runPowerShellJson(script)
+}
+
+export async function sendDesktopNotification(title, body) {
+  if (process.platform !== 'win32') return { supported: false, ok: false }
+  const tB64 = Buffer.from(String(title ?? 'PAPA').slice(0, 120), 'utf8').toString('base64')
+  const bB64 = Buffer.from(String(body ?? '').slice(0, 320), 'utf8').toString('base64')
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${tB64}'))
+$b = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${bB64}'))
+$n = New-Object System.Windows.Forms.NotifyIcon
+$n.Icon = [System.Drawing.SystemIcons]::Information
+$n.Visible = $true
+$n.BalloonTipTitle = $t
+$n.BalloonTipText = $b
+$n.ShowBalloonTip(4000)
+Start-Sleep -Milliseconds 300
+$n.Dispose()
+[PSCustomObject]@{ ok = $true; title = $t } | ConvertTo-Json -Compress
+`
+  return runPowerShellJson(script)
+}
+
+export async function openSafeTarget(target) {
+  const value = String(target ?? '').trim()
+  if (!/^https:\/\//i.test(value)) {
+    throw new Error('Only https:// targets are permitted via os_open_target for safety.')
+  }
+  if (process.platform === 'win32') {
+    const b64 = Buffer.from(value, 'utf8').toString('base64')
+    const script = `
+$u = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}'))
+Start-Process $u
+[PSCustomObject]@{ ok = $true; target = $u } | ConvertTo-Json -Compress
+`
+    return runPowerShellJson(script)
+  }
+  return { supported: false, ok: false, target: value }
+}

@@ -9,7 +9,6 @@ import {
 import { accountPolicyVersion } from '../../platform/auth/privacy.ts'
 import { transaction } from '../../platform/transaction.mjs'
 import {
-  applyL2AutoAction,
   createPreparedAction,
   emitLifeSignal,
   evaluateAttentionGate,
@@ -18,8 +17,9 @@ import {
   notifyOwnerEvent,
   recordAttentionDecision,
   runCalendarCommuteRainCascade,
+  runExpenseBudgetRipple,
   runMemoryCascade,
-  runWalletShoppingWorkshopRipple,
+  runStudyDeadlineRipple,
   synthesizeBriefing,
 } from '../proactive/index.ts'
 
@@ -38,44 +38,44 @@ export type DemoScenarioMeta = {
 
 export const DEMO_SCENARIOS: readonly DemoScenarioMeta[] = [
   {
-    id: 'proactive-triage',
-    titleEn: 'Proactive Inbox & Ripple Triage',
-    titleVi: 'Tổng hợp chủ động & Duyệt theo lô',
+    id: 'study-calendar-triage',
+    titleEn: 'Study .ics × Calendar Free-Slot Triage',
+    titleVi: 'Deadline môn học .ics × Lịch trống',
     summaryEn:
-      'Seeds a real Wallet × Cart × Workshop shortfall, a 72h repayment check, and silent-log entries for 1-tap batch triage.',
+      'Seeds realistic UIT Moodle .ics deadlines, computes free calendar blocks, and creates batch-ready L1 triage actions.',
     summaryVi:
-      'Tạo hụt ngân sách chéo Ví × Giỏ hàng × Workshop, nhắc thu 72h và nhật ký yên lặng để thử duyệt nhanh theo lô.',
-    targetRoute: '/',
+      'Tạo deadline .ics mẫu kiểu Courses UIT, đối chiếu lịch trống cá nhân và lên đề xuất duyệt nhanh 1 chạm.',
+    targetRoute: '/hoc-tap',
   },
   {
-    id: 'genui-shopping',
-    titleEn: 'Duet Shopping & L2 Auto-Undo',
-    titleVi: 'Duet Mua sắm & Tự xử lý kèm Hoàn tác',
+    id: 'expense-budget-guard',
+    titleEn: 'Personal Budget 88% & Recurring Bill Guard',
+    titleVi: 'Cảnh báo ngân sách 88% & Hóa đơn định kỳ',
     summaryEn:
-      'Seeds a Brownie cart and applies an L2 branch restock swap with an active 24h Undo rollback handle pushed over SSE.',
+      'Seeds real-schema expense entries crossing 80% of monthly cap plus a recurring bill due in 2 days.',
     summaryVi:
-      'Tạo giỏ Brownie và tự đổi sang chi nhánh vừa có hàng (L2) kèm nút Hoàn tác 24h đẩy trực tiếp qua SSE.',
-    targetRoute: '/mua-sam',
+      'Tạo giao dịch chi tiêu vượt ngưỡng 80% hạn mức tháng và hóa đơn định kỳ sắp đến hạn trong 48 giờ.',
+    targetRoute: '/chi-tieu',
   },
   {
-    id: 'hitl-calendar',
-    titleEn: 'Quiet Hours, Urgent Override & L3 Safety',
-    titleVi: 'Giờ yên lặng, Cảnh báo khẩn & Khóa L3',
+    id: 'mcp-hitl-safety',
+    titleEn: 'Quiet Hours, L2 Undo & L3 Hard-Locked HITL',
+    titleVi: 'Giờ yên lặng, L2 Hoàn tác & Khóa cứng L3',
     summaryEn:
-      'Defers non-urgent noise during an active meeting, breaks through for rain departure (+15m L2 buffer), and guards Google Calendar writes with L3.',
+      'Defers non-urgent noise during an active meeting, applies an L2 rain departure buffer, and locks Calendar/MCP send calls behind L3.',
     summaryVi:
-      'Hoãn tin không khẩn khi đang họp, đẩy cảnh báo mưa khẩn cấp (+15p đệm L2) và khóa ghi Google Calendar ở mức L3.',
-    targetRoute: '/ca-nhan',
+      'Hoãn nhiễu khi đang họp, tự cộng đệm đi mưa (L2 Hoàn tác) và khóa gửi tin MCP / ghi Calendar ở mức L3.',
+    targetRoute: '/ket-noi',
   },
   {
-    id: 'adaptive-memory',
-    titleEn: 'Memory Cascade & Earned Autonomy',
-    titleVi: 'Lan truyền bộ nhớ & Tự chủ tích lũy',
+    id: 'adaptive-watcher-memory',
+    titleEn: 'Custom Watcher, Memory Cascade & Promotion',
+    titleVi: 'Watcher tùy chỉnh, Bộ nhớ & Thăng hạng L1→L2',
     summaryEn:
-      'Learns baking preferences, surfaces a calendar-safe Workshop match, offers an L1→L2 promotion chip, and wipes cleanly when AI Memory is turned off.',
+      'Seeds a user-defined proactive watcher, learned preference signal, L1→L2 promotion chip, and clean AI Memory purge.',
     summaryVi:
-      'Học sở thích làm bánh, gợi ý Workshop phù hợp, mở đề xuất thăng hạng L1→L2 và xóa sạch khi tắt AI Memory.',
-    targetRoute: '/workshop',
+      'Tạo Proactive Watcher tùy chỉnh, tín hiệu bộ nhớ học được, đề xuất lên L2 và xóa sạch khi tắt AI Memory.',
+    targetRoute: '/hoat-dong-nen',
   },
 ] as const
 
@@ -108,17 +108,14 @@ async function ensureDemoAccount(pool: Pool): Promise<DemoAccountRecord> {
       ai_memory_enabled: boolean
     }>(
       `SELECT id, username, email, ai_memory_enabled
-       FROM app_accounts
-       WHERE email = $1
-       LIMIT 1
-       FOR UPDATE`,
+       FROM app_accounts WHERE email = $1 LIMIT 1 FOR UPDATE`,
       [DEMO_ACCOUNT_EMAIL],
     )
 
     let account = existing.rows[0]
     if (!account) {
       const usernameTaken = await client.query<{ id: string }>(
-        `SELECT id FROM app_accounts WHERE username = $1 LIMIT 1`,
+        'SELECT id FROM app_accounts WHERE username = $1 LIMIT 1',
         [DEMO_ACCOUNT_USERNAME],
       )
       const insertUsername = usernameTaken.rowCount ? 'papa_demo_sandbox' : DEMO_ACCOUNT_USERNAME
@@ -171,10 +168,7 @@ async function resolveIsolatedDemoOwner(
   | { ok: false; status: number; code: string }
 > {
   const demoAccount = await ensureDemoAccount(pool)
-
-  if (!options.resolveOwnerId) {
-    return { ok: true, ownerId: demoAccount.id, account: demoAccount }
-  }
+  if (!options.resolveOwnerId) return { ok: true, ownerId: demoAccount.id, account: demoAccount }
 
   let callerId: string
   try {
@@ -182,12 +176,9 @@ async function resolveIsolatedDemoOwner(
   } catch {
     return { ok: false, status: 401, code: 'demo-login-required' }
   }
-
   if (callerId === demoAccount.id) {
     return { ok: true, ownerId: demoAccount.id, account: demoAccount }
   }
-
-  // Never allow demo reset/seeding to mutate any real registered non-demo account.
   if (isUuid(callerId)) {
     const {
       rows: [otherAccount],
@@ -199,550 +190,265 @@ async function resolveIsolatedDemoOwner(
       return { ok: false, status: 403, code: 'demo-account-only' }
     }
   }
-
-  // In guest mode (no session creator), operate cleanly on the caller's ephemeral guest sandbox ID.
   return { ok: true, ownerId: callerId, account: demoAccount }
 }
 
 async function wipeSandboxOwnerData(client: PoolClient, ownerId: string) {
-  await client.query('DELETE FROM proactive_attention_log WHERE owner_id = $1', [ownerId])
-  await client.query('DELETE FROM proactive_briefings WHERE owner_id = $1', [ownerId])
-  await client.query('DELETE FROM proactive_action_ledger WHERE owner_id = $1', [ownerId])
-  await client.query('DELETE FROM autonomy_policies WHERE owner_id = $1', [ownerId])
-  await client.query('DELETE FROM life_signals WHERE owner_id = $1', [ownerId])
-
-  if (!isUuid(ownerId)) return
-
-  const { rows: tables } = await client.query<{ table_name: string }>(
-    `SELECT table_name FROM information_schema.tables
-     WHERE table_schema = 'public' AND table_name = ANY($1::text[])`,
-    [
-      [
-        'finance_repayment_decisions',
-        'finance_repayment_cases',
-        'finance_cashflow_watches',
-        'wallet_demo_transactions',
-        'wallet_demo_sessions',
-        'shopping_watches',
-        'shopping_conversations',
-        'shopping_stock_fixtures',
-        'appointment_cases',
-        'appointment_preferences',
-        'workshop_conflict_alerts',
-        'workshop_registrations',
-        'workshop_watches',
-        'workshop_profiles',
-        'agent_conversational_memories',
-        'actionable_inbox',
-        'inbox_messages',
-        'demo_cases',
-      ],
-    ],
-  )
-  const present = new Set(tables.map((row) => row.table_name))
-
-  if (present.has('finance_repayment_decisions') && present.has('finance_repayment_cases')) {
-    await client.query(
-      'DELETE FROM finance_repayment_decisions WHERE case_id IN (SELECT id FROM finance_repayment_cases WHERE recipient = $1::uuid)',
-      [ownerId],
-    )
-  }
-  if (present.has('inbox_messages') && present.has('demo_cases')) {
-    await client.query(
-      'DELETE FROM inbox_messages WHERE case_id IN (SELECT id FROM demo_cases WHERE recipient = $1::uuid)',
-      [ownerId],
-    )
+  for (const table of [
+    'proactive_attention_log',
+    'proactive_briefings',
+    'proactive_action_ledger',
+    'autonomy_policies',
+    'life_signals',
+    'proactive_watchers',
+    'study_deadlines',
+    'study_ics_feeds',
+    'expense_entries',
+    'recurring_bills',
+    'monthly_budgets',
+  ]) {
+    await client.query(`DELETE FROM ${table} WHERE owner_id = $1`, [ownerId])
   }
 
-  const recipientScoped = [
-    'finance_repayment_cases',
-    'finance_cashflow_watches',
-    'wallet_demo_transactions',
-    'wallet_demo_sessions',
-    'shopping_watches',
-    'shopping_conversations',
-    'shopping_stock_fixtures',
-    'appointment_cases',
-    'appointment_preferences',
-    'workshop_conflict_alerts',
-    'workshop_registrations',
-    'workshop_watches',
-    'workshop_profiles',
-    'actionable_inbox',
-    'demo_cases',
-  ] as const
-
-  for (const table of recipientScoped) {
-    if (present.has(table)) {
-      await client.query(`DELETE FROM ${table} WHERE recipient = $1::uuid`, [ownerId])
+  if (isUuid(ownerId)) {
+    const {
+      rows: [appt],
+    } = await client.query<{ ok: boolean }>(
+      "SELECT to_regclass('public.appointment_cases') IS NOT NULL AS ok",
+    )
+    if (appt?.ok) {
+      await client.query('DELETE FROM appointment_cases WHERE recipient = $1::uuid', [ownerId])
     }
+    const {
+      rows: [mem],
+    } = await client.query<{ ok: boolean }>(
+      "SELECT to_regclass('public.agent_conversational_memories') IS NOT NULL AS ok",
+    )
+    if (mem?.ok) {
+      await client.query('DELETE FROM agent_conversational_memories WHERE owner_id = $1::uuid', [
+        ownerId,
+      ])
+    }
+    await client.query(
+      'UPDATE app_accounts SET ai_memory_enabled = true WHERE id = $1::uuid AND email = $2',
+      [ownerId, DEMO_ACCOUNT_EMAIL],
+    )
   }
-
-  if (present.has('agent_conversational_memories')) {
-    await client.query('DELETE FROM agent_conversational_memories WHERE owner_id = $1::uuid', [
-      ownerId,
-    ])
-  }
-
-  await client.query(
-    `UPDATE app_accounts SET ai_memory_enabled = true
-     WHERE id = $1::uuid AND email = $2`,
-    [ownerId, DEMO_ACCOUNT_EMAIL],
-  )
 }
 
-function addDaysVietnamDate(days: number): string {
+function addDaysVn(days: number): string {
   const base = new Date(`${getVietnamDateString(new Date())}T00:00:00Z`)
   base.setUTCDate(base.getUTCDate() + days)
   return base.toISOString().slice(0, 10)
 }
 
-async function seedProactiveTriage(client: PoolClient, ownerId: string) {
-  const elecDue = addDaysVietnamDate(3)
-  const waterDue = addDaysVietnamDate(5)
-  const billJson = {
-    electricity: { amountVnd: 920_000, dueDate: elecDue, paid: false },
-    water: { amountVnd: 180_000, dueDate: waterDue, paid: false },
-  }
-
-  if (isUuid(ownerId)) {
-    await client.query(
-      `INSERT INTO wallet_demo_sessions (recipient, revision, balance_vnd, balance_recorded_at, balance_revision, bill)
-       VALUES ($1::uuid, 1, 1650000, now(), 1, $2::jsonb)
-       ON CONFLICT (recipient) DO UPDATE SET
-         revision = wallet_demo_sessions.revision + 1,
-         balance_vnd = EXCLUDED.balance_vnd,
-         balance_recorded_at = now(),
-         balance_revision = wallet_demo_sessions.revision + 1,
-         bill = EXCLUDED.bill`,
-      [ownerId, JSON.stringify(billJson)],
-    )
-
-    const cartConversation = {
-      state: { dish: 'Brownie socola', branch: 'Abby Quận 1', budget: 500_000 },
-      view: {
-        revision: 1,
-        plan: {
-          dish: 'Brownie socola',
-          branch: 'Abby Quận 1',
-          total: 480_000,
-          complete: true,
-          online: true,
-          items: [
-            { id: 561181, sku: 'B12191', name: 'Set brownie mini', quantity: 2, price: 195_000 },
-            {
-              id: 477036,
-              sku: 'B5217',
-              name: 'Trứng gà ta hộp 10 quả',
-              quantity: 1,
-              price: 90_000,
-            },
-          ],
-        },
-        history: [],
-      },
-    }
-    await client.query(
-      `INSERT INTO shopping_conversations (recipient, conversation)
-       VALUES ($1::uuid, $2::jsonb)
-       ON CONFLICT (recipient) DO UPDATE SET conversation = EXCLUDED.conversation`,
-      [ownerId, JSON.stringify(cartConversation)],
-    )
-
-    const workshopStart = new Date(Date.now() + 2 * 86_400_000)
-    const workshopEnd = new Date(workshopStart.getTime() + 2 * 3_600_000)
-    await client.query(
-      `INSERT INTO workshop_watches
-         (id, recipient, event_slug, event_name, event_location, starts_at, ends_at, amount_vnd, state, last_reason)
-       VALUES ($1::uuid, $2::uuid, 'papa-baking-weekend', 'Workshop Làm Bánh Sourdough Cuối Tuần',
-               'Nhà Văn hóa Thanh Niên, Quận 1, TP.HCM', $3, $4, 450000, 'interested', 'Đang theo dõi chỗ trống')
-       ON CONFLICT (recipient, event_slug) DO UPDATE SET
-         amount_vnd = EXCLUDED.amount_vnd, state = 'interested', updated_at = now()`,
-      [randomUUID(), ownerId, workshopStart.toISOString(), workshopEnd.toISOString()],
-    )
-
-    const repaymentId = randomUUID()
-    const advanceOccurredAt = new Date(Date.now() - 74 * 3_600_000).toISOString()
-    await client.query(
-      `INSERT INTO finance_repayment_cases
-         (id, recipient, scenario, config, advance_id, reference, evidence, status, revision, review_at)
-       VALUES ($1::uuid, $2::uuid, 'group', $3::jsonb, 'demo-adv-72h', 'DINNER-72H', $4::jsonb, 'missing', 1, now())
-       ON CONFLICT (recipient, advance_id) DO UPDATE SET status = 'missing', review_at = now()`,
-      [
-        repaymentId,
-        ownerId,
-        JSON.stringify({ label: 'Chia tiền ăn tối nhóm bạn (72h)', expectedVnd: 450_000 }),
-        JSON.stringify({
-          advance: {
-            label: 'Chia tiền ăn tối nhóm bạn',
-            amountVnd: 450_000,
-            occurredAt: advanceOccurredAt,
-          },
-          participants: [
-            { label: 'Linh Trần', expectedVnd: 450_000, receivedVnd: 0, status: 'unpaid' },
-          ],
-        }),
-      ],
-    )
-  }
-
+async function seedStudyCalendarTriage(client: PoolClient, ownerId: string) {
+  const feedId = randomUUID()
+  const due1 = new Date(Date.now() + 18 * 3_600_000).toISOString()
+  const due2 = new Date(Date.now() + 42 * 3_600_000).toISOString()
+  await client.query(
+    `INSERT INTO study_ics_feeds (id, owner_id, label, source_kind, event_count, last_synced_at)
+     VALUES ($1::uuid, $2, 'Courses UIT (Demo .ics)', 'uploaded_ics', 2, now())`,
+    [feedId, ownerId],
+  )
+  await client.query(
+    `INSERT INTO study_deadlines (id, owner_id, feed_id, external_uid, course_name, title, due_at, status, source_label)
+     VALUES
+       ($1::uuid, $3, $4::uuid, 'demo-uit-cs329', 'CS329', 'Lab 3: Agentic Tool Evaluation', $5::timestamptz, 'upcoming', 'Mô phỏng'),
+       ($2::uuid, $3, $4::uuid, 'demo-uit-se373', 'SE373', 'Quiz Chương 4: Autonomy & Safety', $6::timestamptz, 'upcoming', 'Mô phỏng')`,
+    [randomUUID(), randomUUID(), ownerId, feedId, due1, due2],
+  )
   const { signal } = await emitLifeSignal(
     client,
     {
       ownerId,
-      domain: 'finance',
-      signalType: 'wallet.shortfall_check',
+      domain: 'study',
+      signalType: 'study.deadline_upcoming',
       severity: 'attention',
-      dedupeKey: `demo:proactive-triage:shortfall:${Date.now()}`,
+      dedupeKey: `demo:study:${Date.now()}`,
       payload: {
-        balanceVnd: 1_650_000,
-        upcomingBillsVnd: 1_100_000,
-        activeCartVnd: 480_000,
-        interestedWorkshopsVnd: 450_000,
+        courseName: 'CS329',
+        title: 'Lab 3: Agentic Tool Evaluation',
+        dueAt: due1,
+        hoursLeft: 18,
+        sourceLabel: 'Mô phỏng',
       },
     },
     { skipEnqueue: true },
   )
-
-  await runWalletShoppingWorkshopRipple(client, ownerId, signal)
-
-  await createPreparedAction(client, {
-    ownerId,
-    signalId: signal.id,
-    actionClass: 'repayment_reminder',
-    tier: 'L1',
-    riskLevel: 'medium',
-    title: 'Đối soát khoản 450.000đ từ Linh Trần (đã quá 72 giờ)',
-    summary:
-      'Khoản chia tiền ăn tối 450.000đ đã quá mốc 72 giờ chưa thấy giao dịch về ví. Nếu thu về sẽ bù trọn khoản hụt 380.000đ.',
-    whyNow: 'Vừa vượt ngưỡng kiểm tra 72 giờ và liên quan trực tiếp tới hụt ngân sách tuần này.',
-    sourceLabel: 'Mô phỏng',
-    targetRoute: '/tai-chinh',
-    forwardPayload: {
-      domain: 'finance',
-      signalType: 'repayment.overdue_72h',
-      expectedVnd: 450_000,
-      participant: 'Linh Trần',
-    },
-  })
-
+  await runStudyDeadlineRipple(client, ownerId, signal)
   await recordAttentionDecision(client, ownerId, {
-    signalType: 'shopping.price_watch_minor',
-    domain: 'shopping',
-    decision: 'deferred_quiet_hours',
-    title: 'Biến động giá nhỏ (-3.000đ) mặt hàng đường bột',
-    reason: 'Đang trong giờ yên lặng (22:00–07:00 Asia/Ho_Chi_Minh); đã gộp vào Bản tin.',
-    skipNotify: true,
-  })
-
-  await recordAttentionDecision(client, ownerId, {
-    signalType: 'workshop.digest_check',
-    domain: 'workshop',
+    signalType: 'study.feed_poll_unchanged',
+    domain: 'study',
     decision: 'silent',
-    title: 'Kiểm tra định kỳ 14 lớp workshop cuối tuần',
-    reason: 'Chưa có lớp nào khớp ngân sách & lịch trống tốt hơn lựa chọn hiện tại; giữ yên lặng.',
+    title: 'Kiểm tra lịch học Courses UIT định kỳ',
+    reason: 'Chưa có bài tập mới ngoài 2 deadline đang theo dõi; giữ yên lặng.',
     skipNotify: true,
   })
 }
 
-async function seedGenuiShopping(client: PoolClient, ownerId: string) {
-  if (isUuid(ownerId)) {
-    await client.query(
-      `INSERT INTO wallet_demo_sessions (recipient, revision, balance_vnd, balance_recorded_at, balance_revision, bill)
-       VALUES ($1::uuid, 1, 2500000, now(), 1, $2::jsonb)
-       ON CONFLICT (recipient) DO UPDATE SET
-         revision = wallet_demo_sessions.revision + 1,
-         balance_vnd = EXCLUDED.balance_vnd,
-         balance_recorded_at = now(),
-         balance_revision = wallet_demo_sessions.revision + 1,
-         bill = EXCLUDED.bill`,
-      [
-        ownerId,
-        JSON.stringify({
-          electricity: { amountVnd: 650_000, dueDate: addDaysVietnamDate(10), paid: false },
-          water: { amountVnd: 150_000, dueDate: addDaysVietnamDate(12), paid: false },
-        }),
-      ],
-    )
-
-    const updatedConversation = {
-      state: { dish: 'Brownie socola', branch: 'Abby Quận 1', budget: 400_000 },
-      view: {
-        revision: 2,
-        plan: {
-          dish: 'Brownie socola',
-          branch: 'Abby Quận 1',
-          total: 320_000,
-          complete: true,
-          online: true,
-          items: [
-            { id: 561181, sku: 'B12191', name: 'Set brownie mini', quantity: 2, price: 115_000 },
-            {
-              id: 477036,
-              sku: 'B5217',
-              name: 'Trứng gà ta hộp 10 quả',
-              quantity: 1,
-              price: 90_000,
-            },
-          ],
-        },
-        history: [],
-      },
-    }
-    await client.query(
-      `INSERT INTO shopping_conversations (recipient, conversation)
-       VALUES ($1::uuid, $2::jsonb)
-       ON CONFLICT (recipient) DO UPDATE SET conversation = EXCLUDED.conversation`,
-      [ownerId, JSON.stringify(updatedConversation)],
-    )
-  }
-
+async function seedExpenseBudgetGuard(client: PoolClient, ownerId: string) {
+  const monthKey = getVietnamDateString(new Date()).slice(0, 7)
   await client.query(
-    `INSERT INTO autonomy_policies (owner_id, action_class, mode, updated_at)
-     VALUES ($1, 'shopping_branch_swap', 'auto_with_undo', now())
-     ON CONFLICT (owner_id, action_class) DO UPDATE SET mode = 'auto_with_undo', updated_at = now()`,
+    `INSERT INTO monthly_budgets (owner_id, month_key, category, limit_vnd)
+     VALUES ($1, $2, '__total__', 5000000)
+     ON CONFLICT (owner_id, month_key, category) DO UPDATE SET limit_vnd = 5000000`,
+    [ownerId, monthKey],
+  )
+  await client.query(
+    `INSERT INTO expense_entries (owner_id, amount_vnd, kind, category, note, source)
+     VALUES
+       ($1, 2600000, 'expense', 'housing', 'Tiền trọ tháng này', 'demo'),
+       ($1, 1350000, 'expense', 'food', 'Ăn uống & cà phê', 'demo'),
+       ($1, 450000, 'expense', 'transport', 'Xăng xe & gửi xe', 'demo'),
+       ($1, 6500000, 'income', 'allowance', 'Trợ cấp & freelance', 'demo')`,
     [ownerId],
   )
-
-  const { signal } = await emitLifeSignal(
+  const billDue = addDaysVn(2)
+  await client.query(
+    `INSERT INTO recurring_bills (owner_id, label, amount_vnd, category, due_day, next_due_date)
+     VALUES ($1, 'Internet & Điện phòng trọ', 480000, 'bills', 28, $2::date)`,
+    [ownerId, billDue],
+  )
+  const { signal: s1 } = await emitLifeSignal(
     client,
     {
       ownerId,
-      domain: 'shopping',
-      signalType: 'shopping.restock_detected',
+      domain: 'finance',
+      signalType: 'expense.budget_threshold',
       severity: 'attention',
-      dedupeKey: `demo:genui-shopping:restock:${Date.now()}`,
-      payload: {
-        dish: 'Brownie socola',
-        previousBranch: 'Abby Quận 3',
-        nextBranch: 'Abby Quận 1',
-        savedVnd: 25_000,
-      },
+      dedupeKey: `demo:budget:${Date.now()}`,
+      payload: { monthKey, expenseVnd: 4_400_000, budgetLimitVnd: 5_000_000, utilizationPct: 88 },
     },
     { skipEnqueue: true },
   )
-
-  await applyL2AutoAction(client, {
-    ownerId,
-    signalId: signal.id,
-    actionClass: 'shopping_branch_swap',
-    riskLevel: 'low',
-    title: 'Đã tự đổi giỏ Brownie sang Abby Quận 1 (tiết kiệm 25.000đ)',
-    summary:
-      'Chi nhánh Abby Quận 1 vừa nhập lại Set brownie mini với giá tốt hơn và đủ 100% nguyên liệu (320.000đ thay vì 345.000đ). Bạn có thể hoàn tác trong 24 giờ.',
-    whyNow: 'Phát hiện tồn kho vừa về hàng tại chi nhánh gần hơn và rẻ hơn 25.000đ.',
-    sourceLabel: 'Mô phỏng',
-    targetRoute: '/mua-sam',
-    forwardPayload: {
-      domain: 'shopping',
-      signalType: 'shopping.restock_detected',
-      nextBranch: 'Abby Quận 1',
-      nextTotalVnd: 320_000,
-      savedVnd: 25_000,
+  await runExpenseBudgetRipple(client, ownerId, s1)
+  const { signal: s2 } = await emitLifeSignal(
+    client,
+    {
+      ownerId,
+      domain: 'finance',
+      signalType: 'bill.due_soon',
+      severity: 'attention',
+      dedupeKey: `demo:bill:${Date.now()}`,
+      payload: { label: 'Internet & Điện phòng trọ', amountVnd: 480_000, dueDate: billDue },
     },
-    undoPayload: {
-      previousBranch: 'Abby Quận 3',
-      previousTotalVnd: 345_000,
-    },
-  })
-
-  await createPreparedAction(client, {
-    ownerId,
-    signalId: signal.id,
-    actionClass: 'shopping_branch_swap',
-    tier: 'L1',
-    riskLevel: 'low',
-    title: 'Chốt danh sách nguyên liệu Brownie tại Abby Quận 1',
-    summary:
-      'Giỏ 320.000đ nằm gọn trong ngân sách khả dụng 1.700.000đ. Mở Canvas Mua sắm để xem chi tiết từng món hoặc thanh toán thử.',
-    whyNow: 'Đủ hàng toàn bộ nguyên liệu và đã kiểm tra an toàn dòng tiền.',
-    sourceLabel: 'Mô phỏng',
-    targetRoute: '/mua-sam',
-    forwardPayload: {
-      domain: 'shopping',
-      signalType: 'shopping.ready_to_review',
-      branch: 'Abby Quận 1',
-      totalVnd: 320_000,
-    },
-  })
+    { skipEnqueue: true },
+  )
+  await runExpenseBudgetRipple(client, ownerId, s2)
 }
 
-async function seedHitlCalendar(client: PoolClient, ownerId: string) {
+async function seedMcpHitlSafety(client: PoolClient, ownerId: string) {
   const now = Date.now()
   const meetingId = randomUUID()
-  const partnerApptId = randomUUID()
-  const meetingStart = new Date(now - 20 * 60_000).toISOString()
-  const meetingEnd = new Date(now + 40 * 60_000).toISOString()
-  const partnerStart = new Date(now + 110 * 60_000).toISOString()
-  const partnerEnd = new Date(now + 170 * 60_000).toISOString()
-  const partnerReminder = new Date(now + 65 * 60_000).toISOString()
-
+  const apptId = randomUUID()
   if (isUuid(ownerId)) {
     await client.query(
-      `INSERT INTO appointment_cases
-         (id, recipient, source, event_ref, event, version, plan, remind_enabled, reminder_at)
+      `INSERT INTO appointment_cases (id, recipient, source, event_ref, event, version, plan, remind_enabled, reminder_at)
        VALUES
-         ($1::uuid, $3::uuid, 'sample', 'demo-active-meeting', $4::jsonb, 1, '{}'::jsonb, false, NULL),
-         ($2::uuid, $3::uuid, 'sample', 'demo-rain-partner', $5::jsonb, 1, $6::jsonb, true, $7::timestamptz)
+         ($1::uuid, $3::uuid, 'sample', 'demo-meeting', $4::jsonb, 1, '{}'::jsonb, false, NULL),
+         ($2::uuid, $3::uuid, 'sample', 'demo-rain-appt', $5::jsonb, 1, $6::jsonb, true, $7::timestamptz)
        ON CONFLICT (recipient, source, event_ref) DO UPDATE SET
-         event = EXCLUDED.event, plan = EXCLUDED.plan, reminder_at = EXCLUDED.reminder_at, updated_at = now()`,
+         event = EXCLUDED.event, plan = EXCLUDED.plan, updated_at = now()`,
       [
         meetingId,
-        partnerApptId,
+        apptId,
         ownerId,
         JSON.stringify({
-          title: 'Họp đồng bộ Sprint Q4',
+          title: 'Họp nhóm Đồ án',
           status: 'online',
-          startAt: meetingStart,
-          endAt: meetingEnd,
+          startAt: new Date(now - 15 * 60_000).toISOString(),
+          endAt: new Date(now + 45 * 60_000).toISOString(),
           location: 'Google Meet',
         }),
         JSON.stringify({
-          title: 'Gặp đối tác tại Nhà Văn hóa Thanh Niên',
+          title: 'Gặp giảng viên hướng dẫn',
           status: 'in-person',
-          startAt: partnerStart,
-          endAt: partnerEnd,
-          location: 'Nhà Văn hóa Thanh Niên, Quận 1, TP.HCM',
+          startAt: new Date(now + 120 * 60_000).toISOString(),
+          endAt: new Date(now + 180 * 60_000).toISOString(),
+          location: 'ĐH CNTT (UIT), Thủ Đức',
         }),
         JSON.stringify({ departureBufferMinutes: 10, rainProbability: 85 }),
-        partnerReminder,
+        new Date(now + 75 * 60_000).toISOString(),
       ],
     )
   }
-
   await client.query(
     `INSERT INTO autonomy_policies (owner_id, action_class, mode, quiet_hours, updated_at)
      VALUES ($1, 'appointment_rain_buffer', 'auto_with_undo', $2::jsonb, now())
-     ON CONFLICT (owner_id, action_class) DO UPDATE SET
-       mode = 'auto_with_undo', quiet_hours = EXCLUDED.quiet_hours, updated_at = now()`,
-    [
-      ownerId,
-      JSON.stringify({ enabled: false, start: '22:00', end: '07:00', tz: 'Asia/Ho_Chi_Minh' }),
-    ],
-  )
-
-  // Contextual Quiet Hours proof: low-priority notice deferred because a meeting is active right now.
-  await evaluateAttentionGate(client, ownerId, {
-    signalType: 'shopping.promo_digest',
-    domain: 'shopping',
-    severity: 'calm',
-    title: 'Gợi ý nguyên liệu cuối tuần',
-    skipNotify: true,
-  })
-
-  // Restore default enabled quiet hours so UI shows standard 22:00-07:00 schedule.
-  await client.query(
-    `UPDATE autonomy_policies
-     SET quiet_hours = $2::jsonb, updated_at = now()
-     WHERE owner_id = $1 AND action_class = 'appointment_rain_buffer'`,
+     ON CONFLICT (owner_id, action_class) DO UPDATE SET mode = 'auto_with_undo', updated_at = now()`,
     [
       ownerId,
       JSON.stringify({ enabled: true, start: '22:00', end: '07:00', tz: 'Asia/Ho_Chi_Minh' }),
     ],
   )
-
-  // Urgent safety breakthrough during active meeting.
+  await evaluateAttentionGate(client, ownerId, {
+    signalType: 'mcp.digest_minor',
+    domain: 'mcp',
+    severity: 'calm',
+    title: 'Thông báo thông tin không khẩn từ MCP',
+    skipNotify: true,
+  })
   const { signal } = await emitLifeSignal(
     client,
     {
       ownerId,
       domain: 'personal',
       signalType: 'calendar.rain_risk',
-      entityId: partnerApptId,
+      entityId: apptId,
       severity: 'urgent',
-      dedupeKey: `demo:hitl-calendar:rain:${Date.now()}`,
+      dedupeKey: `demo:rain:${Date.now()}`,
       payload: {
-        caseId: partnerApptId,
-        eventTitle: 'Gặp đối tác tại Nhà Văn hóa Thanh Niên',
+        caseId: apptId,
+        eventTitle: 'Gặp giảng viên hướng dẫn',
         rainLikely: true,
-        rainProbability: 85,
         bufferMinutes: 15,
         previousBufferMinutes: 10,
         externalCalendarWriteRequired: true,
-        proposedStartAt: new Date(now + 125 * 60_000).toISOString(),
       },
     },
     { skipEnqueue: true },
   )
-
-  await evaluateAttentionGate(client, ownerId, {
-    signalId: signal.id,
-    signalType: 'calendar.rain_risk',
-    domain: 'personal',
-    severity: 'urgent',
-    urgentBreakthrough: true,
-    title: 'Mưa lớn 85% trước giờ gặp đối tác — cần xuất phát sớm',
-    skipNotify: true,
-  })
-
   await runCalendarCommuteRainCascade(client, ownerId, signal)
+  await createPreparedAction(client, {
+    ownerId,
+    signalId: signal.id,
+    actionClass: 'external_call_or_message',
+    tier: 'L3',
+    riskLevel: 'high',
+    title: 'Gửi tin Zalo báo đến muộn (Khóa cứng L3)',
+    summary:
+      'Bản nháp đã sẵn sàng nhưng hành động gửi tin ra ngoài luôn khóa cứng ở L3 và chờ bạn bấm Xác nhận trực tiếp.',
+    whyNow: 'Đảm bảo an toàn: PAPA không bao giờ tự gửi tin nhắn qua Zalo/Telegram.',
+    sourceLabel: 'Mô phỏng',
+    targetRoute: '/',
+  })
 }
 
-async function seedAdaptiveMemory(client: PoolClient, ownerId: string) {
-  const watchId = randomUUID()
-  const workshopStart = new Date(Date.now() + 3 * 86_400_000)
-  const workshopEnd = new Date(workshopStart.getTime() + 2 * 3_600_000)
-
-  if (isUuid(ownerId)) {
-    await client.query(
-      `UPDATE app_accounts SET ai_memory_enabled = true
-       WHERE id = $1::uuid AND email = $2`,
-      [ownerId, DEMO_ACCOUNT_EMAIL],
-    )
-
-    await client.query(
-      `INSERT INTO agent_conversational_memories (owner_id, field, version, value, evidence)
-       VALUES
-         ($1::uuid, 'workshop.interests', 1, 'Làm bánh ngọt & Sourdough thủ công', $2::jsonb),
-         ($1::uuid, 'workshop.budget', 1, 'Dưới 500.000đ mỗi buổi', $2::jsonb)
-       ON CONFLICT (owner_id, field, version) DO UPDATE SET
-         value = EXCLUDED.value, deleted_at = NULL`,
-      [ownerId, JSON.stringify({ source: 'demo-seed', confidence: 'high' })],
-    )
-
-    await client.query(
-      `INSERT INTO workshop_watches
-         (id, recipient, event_slug, event_name, event_location, starts_at, ends_at, amount_vnd, state, last_reason)
-       VALUES ($1::uuid, $2::uuid, 'papa-tart-workshop', 'Workshop Tart Trứng & Bơ Pháp',
-               'Nhà Văn hóa Thanh Niên, Quận 1, TP.HCM', $3, $4, 420000, 'suggested', 'Khớp sở thích làm bánh')
-       ON CONFLICT (recipient, event_slug) DO UPDATE SET
-         event_name = EXCLUDED.event_name, amount_vnd = EXCLUDED.amount_vnd, state = 'suggested', updated_at = now()`,
-      [watchId, ownerId, workshopStart.toISOString(), workshopEnd.toISOString()],
-    )
-  }
-
+async function seedAdaptiveWatcherMemory(client: PoolClient, ownerId: string) {
+  await client.query(
+    `INSERT INTO proactive_watchers (owner_id, name, description, source_kind, condition_spec, interval_minutes, tier, enabled, last_summary)
+     VALUES ($1, 'Nhắc deadline dưới 48h', 'Theo dõi lịch học .ics mỗi 60 phút', 'study_ics', '{"withinHours":48}'::jsonb, 60, 'L1', true, 'Đã kiểm tra lúc khởi tạo demo.')`,
+    [ownerId],
+  )
   const { signal } = await emitLifeSignal(
     client,
     {
       ownerId,
       domain: 'memory',
       signalType: 'memory.preference_updated',
-      entityId: watchId,
       severity: 'attention',
-      dedupeKey: `demo:adaptive-memory:pref:${Date.now()}`,
-      payload: {
-        preferenceValue: 'Làm bánh ngọt & Sourdough thủ công (dưới 500.000đ)',
-        matchedWorkshopName: 'Workshop Tart Trứng & Bơ Pháp',
-        matchedWorkshopPriceVnd: 420_000,
-        watchId,
-      },
+      dedupeKey: `demo:memory:${Date.now()}`,
+      payload: { preferenceValue: 'Ưu tiên học buổi sáng 08:00–11:00, nhắc trước deadline 48h' },
     },
     { skipEnqueue: true },
   )
-
   await runMemoryCascade(client, ownerId, signal)
-
-  // Seed Earned Autonomy promotion offer (3 consecutive unedited L1 approvals).
   await client.query(
-    `INSERT INTO autonomy_policies
-       (owner_id, action_class, mode, consecutive_approved, consecutive_reverted, promotion_offered_at, updated_at)
-     VALUES ($1, 'memory_derived_match', 'prepare', 3, 0, now(), now())
+    `INSERT INTO autonomy_policies (owner_id, action_class, mode, consecutive_approved, consecutive_reverted, promotion_offered_at, updated_at)
+     VALUES ($1, 'study_block_plan', 'prepare', 3, 0, now(), now())
      ON CONFLICT (owner_id, action_class) DO UPDATE SET
-       mode = 'prepare',
-       consecutive_approved = 3,
-       consecutive_reverted = 0,
-       promotion_offered_at = now(),
-       updated_at = now()`,
+       mode = 'prepare', consecutive_approved = 3, promotion_offered_at = now(), updated_at = now()`,
     [ownerId],
   )
 }
@@ -776,20 +482,14 @@ export function registerDemoModule(app: FastifyInstance, options: RegisterDemoOp
     const sandboxOwnerId = options.resolveOwnerId
       ? options.resolveOwnerId(request, reply)
       : account.id
-    return {
-      ok: true,
-      demoMode: true,
-      account: { ...account, id: sandboxOwnerId },
-    }
+    return { ok: true, demoMode: true, account: { ...account, id: sandboxOwnerId } }
   })
 
   app.post('/api/demo/reset', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     if (!pool) return reply.code(503).send({ code: 'demo-unavailable' })
     const resolved = await resolveIsolatedDemoOwner(pool, options, request, reply)
-    if (!resolved.ok) {
-      return reply.code(resolved.status).send({ code: resolved.code })
-    }
+    if (!resolved.ok) return reply.code(resolved.status).send({ code: resolved.code })
 
     const briefing = await transaction(pool, async (client: PoolClient) => {
       await wipeSandboxOwnerData(client, resolved.ownerId)
@@ -801,58 +501,43 @@ export function registerDemoModule(app: FastifyInstance, options: RegisterDemoOp
       })
       return fresh
     })
-
-    return { ok: true, ownerId: resolved.ownerId, briefing }
+    return { ok: true, briefing }
   })
 
-  app.post('/api/demo/scenarios/:id', async (request, reply) => {
+  app.post('/api/demo/scenarios/:scenarioId', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     if (!pool) return reply.code(503).send({ code: 'demo-unavailable' })
-    const params = request.params as { id?: string }
-    const parsedScenario = DemoScenarioIdSchema.safeParse(params.id)
-    if (!parsedScenario.success) {
+    const params = request.params as { scenarioId?: string }
+    const parsed = DemoScenarioIdSchema.safeParse(params?.scenarioId)
+    if (!parsed.success) {
       return reply
-        .code(400)
-        .send({ code: 'unknown-demo-scenario', error: 'Kịch bản Demo không hợp lệ.' })
+        .code(404)
+        .send({ code: 'unknown-scenario', error: 'Kịch bản demo không tồn tại.' })
     }
     const resolved = await resolveIsolatedDemoOwner(pool, options, request, reply)
-    if (!resolved.ok) {
-      return reply.code(resolved.status).send({ code: resolved.code })
-    }
+    if (!resolved.ok) return reply.code(resolved.status).send({ code: resolved.code })
 
-    const scenarioId = parsedScenario.data
+    const scenarioId = parsed.data
     const briefing: ProactiveBriefing = await transaction(pool, async (client: PoolClient) => {
       await wipeSandboxOwnerData(client, resolved.ownerId)
-      if (scenarioId === 'proactive-triage') {
-        await seedProactiveTriage(client, resolved.ownerId)
-      } else if (scenarioId === 'genui-shopping') {
-        await seedGenuiShopping(client, resolved.ownerId)
-      } else if (scenarioId === 'hitl-calendar') {
-        await seedHitlCalendar(client, resolved.ownerId)
-      } else if (scenarioId === 'adaptive-memory') {
-        await seedAdaptiveMemory(client, resolved.ownerId)
+      if (scenarioId === 'study-calendar-triage') {
+        await seedStudyCalendarTriage(client, resolved.ownerId)
+      } else if (scenarioId === 'expense-budget-guard') {
+        await seedExpenseBudgetGuard(client, resolved.ownerId)
+      } else if (scenarioId === 'mcp-hitl-safety') {
+        await seedMcpHitlSafety(client, resolved.ownerId)
+      } else if (scenarioId === 'adaptive-watcher-memory') {
+        await seedAdaptiveWatcherMemory(client, resolved.ownerId)
       }
-      const nextBriefing = await synthesizeBriefing(client, resolved.ownerId)
+      const next = await synthesizeBriefing(client, resolved.ownerId)
       await notifyOwnerEvent(client, resolved.ownerId, 'demo', {
-        ambientState: nextBriefing.ambientState,
-        summary: nextBriefing.summary,
-        payload: { scenario: scenarioId, pendingDecisions: nextBriefing.pulse.pendingDecisions },
+        ambientState: next.ambientState,
+        summary: `Đã nạp kịch bản Demo: ${scenarioId}`,
+        payload: { scenarioId },
       })
-      await notifyOwnerEvent(client, resolved.ownerId, 'briefing', {
-        ambientState: nextBriefing.ambientState,
-        summary: nextBriefing.summary,
-        payload: { scenario: scenarioId, pendingDecisions: nextBriefing.pulse.pendingDecisions },
-      })
-      return nextBriefing
+      return next
     })
-
-    const meta = DEMO_SCENARIOS.find((item) => item.id === scenarioId)
-    return {
-      ok: true,
-      scenario: scenarioId,
-      targetRoute: meta?.targetRoute ?? '/',
-      ownerId: resolved.ownerId,
-      briefing,
-    }
+    const meta = DEMO_SCENARIOS.find((s) => s.id === scenarioId)
+    return { ok: true, scenarioId, targetRoute: meta?.targetRoute ?? '/', briefing }
   })
 }

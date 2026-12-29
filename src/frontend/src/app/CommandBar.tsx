@@ -3,6 +3,8 @@ import type { DemoScenarioId } from '../shared/proactive/types'
 import { Icon } from '../shared/ui/Icon'
 import { navigate } from './router'
 
+type CanvasTab = 'calendar' | 'study' | 'expenses' | 'hub' | 'ops'
+
 interface CommandAction {
   id: string
   group: string
@@ -29,7 +31,7 @@ export function CommandBar({
   onToggleTheme: () => void
   onRunDemoScenario?: (id: DemoScenarioId) => void
   onOpenAmbient: () => void
-  onSelectCanvas?: (tab: 'shopping' | 'finance' | 'calendar' | 'workshop' | 'ops') => void
+  onSelectCanvas?: (tab: CanvasTab) => void
 }) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -53,32 +55,25 @@ export function CommandBar({
         run: () => navigate('/'),
       },
       {
-        id: 'nav-inbox',
+        id: 'nav-study',
         group: 'Điều hướng',
-        label: 'Hộp thư hành động',
-        hint: '/hop-thu',
-        run: () => navigate('/hop-thu'),
+        label: 'Học tập (.ics) · Courses UIT / Moodle',
+        hint: '/hoc-tap',
+        run: () => navigate('/hoc-tap'),
       },
       {
-        id: 'nav-ops',
+        id: 'nav-expenses',
         group: 'Điều hướng',
-        label: 'Hoạt động nền & Nhật ký tự chủ',
-        hint: '/hoat-dong-nen',
-        run: () => navigate('/hoat-dong-nen'),
+        label: 'Chi tiêu & Hóa đơn định kỳ',
+        hint: '/chi-tieu',
+        run: () => navigate('/chi-tieu'),
       },
       {
-        id: 'nav-shopping',
+        id: 'nav-hub',
         group: 'Điều hướng',
-        label: 'Mua sắm & Giỏ hàng Abby',
-        hint: '/mua-sam',
-        run: () => navigate('/mua-sam'),
-      },
-      {
-        id: 'nav-finance',
-        group: 'Điều hướng',
-        label: 'Tài chính & Dự báo dòng tiền',
-        hint: '/tai-chinh',
-        run: () => navigate('/tai-chinh'),
+        label: 'BYOK & Custom MCP Hub',
+        hint: '/ket-noi',
+        run: () => navigate('/ket-noi'),
       },
       {
         id: 'nav-personal',
@@ -88,11 +83,18 @@ export function CommandBar({
         run: () => navigate('/ca-nhan'),
       },
       {
-        id: 'nav-workshop',
+        id: 'nav-inbox',
         group: 'Điều hướng',
-        label: 'Sự kiện & Đăng ký Pretix',
-        hint: '/workshop',
-        run: () => navigate('/workshop'),
+        label: 'Hộp thư hành động',
+        hint: '/hop-thu',
+        run: () => navigate('/hop-thu'),
+      },
+      {
+        id: 'nav-ops',
+        group: 'Điều hướng',
+        label: 'Hoạt động nền, Watchers & Tự chủ',
+        hint: '/hoat-dong-nen',
+        run: () => navigate('/hoat-dong-nen'),
       },
       {
         id: 'nav-account',
@@ -123,24 +125,6 @@ export function CommandBar({
     if (onSelectCanvas) {
       items.push(
         {
-          id: 'canvas-shopping',
-          group: 'Live Canvas',
-          label: 'Mở Canvas: Giỏ hàng & Spend Guard',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('shopping')
-          },
-        },
-        {
-          id: 'canvas-finance',
-          group: 'Live Canvas',
-          label: 'Mở Canvas: Ví & Dòng tiền',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('finance')
-          },
-        },
-        {
           id: 'canvas-calendar',
           group: 'Live Canvas',
           label: 'Mở Canvas: Lịch hôm nay',
@@ -150,9 +134,36 @@ export function CommandBar({
           },
         },
         {
+          id: 'canvas-study',
+          group: 'Live Canvas',
+          label: 'Mở Canvas: Học tập (.ics)',
+          run: () => {
+            navigate('/')
+            onSelectCanvas('study')
+          },
+        },
+        {
+          id: 'canvas-expenses',
+          group: 'Live Canvas',
+          label: 'Mở Canvas: Chi tiêu & Hóa đơn',
+          run: () => {
+            navigate('/')
+            onSelectCanvas('expenses')
+          },
+        },
+        {
+          id: 'canvas-hub',
+          group: 'Live Canvas',
+          label: 'Mở Canvas: BYOK & MCP Hub',
+          run: () => {
+            navigate('/')
+            onSelectCanvas('hub')
+          },
+        },
+        {
           id: 'canvas-ops',
           group: 'Live Canvas',
-          label: 'Mở Canvas: Sổ tự chủ & Hoàn tác',
+          label: 'Mở Canvas: Tự chủ & Watchers',
           run: () => {
             navigate('/')
             onSelectCanvas('ops')
@@ -163,32 +174,32 @@ export function CommandBar({
     if (demoMode && onRunDemoScenario) {
       items.push(
         {
-          id: 'demo-triage',
+          id: 'demo-study',
           group: 'Demo Scenarios',
-          label: 'Proactive Inbox & Ripple Triage',
+          label: 'Study .ics × Calendar Free-Slot Triage',
           hint: 'Chạy kịch bản',
-          run: () => onRunDemoScenario('proactive-triage'),
+          run: () => onRunDemoScenario('study-calendar-triage'),
         },
         {
-          id: 'demo-shopping',
+          id: 'demo-expense',
           group: 'Demo Scenarios',
-          label: 'Duet Shopping & L2 Auto-Undo',
+          label: 'Personal Budget 88% & Bill Guard',
           hint: 'Chạy kịch bản',
-          run: () => onRunDemoScenario('genui-shopping'),
+          run: () => onRunDemoScenario('expense-budget-guard'),
         },
         {
-          id: 'demo-calendar',
+          id: 'demo-mcp',
           group: 'Demo Scenarios',
-          label: 'Quiet Hours, Live Call & L3 Safety',
+          label: 'Quiet Hours, L2 Undo & L3 Hard-Lock',
           hint: 'Chạy kịch bản',
-          run: () => onRunDemoScenario('hitl-calendar'),
+          run: () => onRunDemoScenario('mcp-hitl-safety'),
         },
         {
-          id: 'demo-memory',
+          id: 'demo-watcher',
           group: 'Demo Scenarios',
-          label: 'Memory Cascade & Earned Autonomy',
+          label: 'Custom Watcher, Memory & Promotion',
           hint: 'Chạy kịch bản',
-          run: () => onRunDemoScenario('adaptive-memory'),
+          run: () => onRunDemoScenario('adaptive-watcher-memory'),
         },
       )
     }

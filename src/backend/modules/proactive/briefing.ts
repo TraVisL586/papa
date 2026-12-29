@@ -11,6 +11,7 @@ import {
   type PromotionOffer,
   type SignalSeverity,
 } from '../../../shared/proactive.ts'
+import { computeExpenseSummary } from '../expenses/service.ts'
 import { describeActionClass, isHardLockedAction } from './autonomy.ts'
 import { isPool, isUuid, type DbQueryable } from './signal-bus.ts'
 
@@ -119,75 +120,95 @@ async function countEventsToday(
   return count
 }
 
-async function computeWalletPulseSnapshot(
+async function computeV2PulseCounters(
   db: DbQueryable,
   ownerId: string,
-  todayVn: string,
-): Promise<{ safeUntilDate: string | null; freeToSpendVnd: number | null }> {
-  if (!isUuid(ownerId)) return { safeUntilDate: null, freeToSpendVnd: null }
+  now: Date,
+): Promise<{
+  upcomingDeadlines72h: number
+  connectedMcpServers: number
+  activeWatchers: number
+  safeUntilDate: string | null
+  freeToSpendVnd: number | null
+  budgetUtilizationPct: number | null
+}> {
   const {
-    rows: [table],
-  } = await db.query<{ present: boolean }>(
-    "SELECT to_regclass('public.wallet_demo_sessions') IS NOT NULL AS present",
-  )
-  if (!table?.present) return { safeUntilDate: null, freeToSpendVnd: null }
-
-  const {
-    rows: [wallet],
+    rows: [presence],
   } = await db.query<{
-    balance_vnd: string | null
-    balance_revision: number
-    bill: Record<string, unknown> | null
+    has_study: boolean
+    has_mcp: boolean
+    has_watchers: boolean
+    has_expenses: boolean
   }>(
-    'SELECT balance_vnd, balance_revision, bill FROM wallet_demo_sessions WHERE recipient = $1::uuid',
-    [ownerId],
+    `SELECT
+       to_regclass('public.study_deadlines') IS NOT NULL AS has_study,
+       to_regclass('public.mcp_servers') IS NOT NULL AS has_mcp,
+       to_regclass('public.proactive_watchers') IS NOT NULL AS has_watchers,
+       to_regclass('public.expense_entries') IS NOT NULL AS has_expenses`,
   )
-  if (!wallet || wallet.balance_vnd === null) {
-    return { safeUntilDate: null, freeToSpendVnd: null }
+
+  let upcomingDeadlines72h = 0
+  if (presence?.has_study) {
+    const horizonIso = new Date(now.getTime() + 72 * 3_600_000).toISOString()
+    const {
+      rows: [r],
+    } = await db.query<{ total: number }>(
+      `SELECT count(*)::int AS total FROM study_deadlines
+       WHERE owner_id = $1 AND status = 'upcoming' AND due_at > $2::timestamptz AND due_at <= $3::timestamptz`,
+      [ownerId, now.toISOString(), horizonIso],
+    )
+    upcomingDeadlines72h = r?.total ?? 0
   }
 
-  let balance = Number(wallet.balance_vnd)
-  const {
-    rows: [delta],
-  } = await db.query<{ delta: string | null }>(
-    `SELECT COALESCE(SUM(amount_vnd), 0)::text AS delta
-     FROM wallet_demo_transactions
-     WHERE recipient = $1::uuid AND posted_revision > $2`,
-    [ownerId, wallet.balance_revision],
-  )
-  balance += Number(delta?.delta ?? 0)
+  let connectedMcpServers = 0
+  if (presence?.has_mcp) {
+    const {
+      rows: [r],
+    } = await db.query<{ total: number }>(
+      `SELECT count(*)::int AS total FROM mcp_servers WHERE owner_id = $1 AND enabled = true`,
+      [ownerId],
+    )
+    connectedMcpServers = r?.total ?? 0
+  }
 
-  const billObj = wallet.bill ?? {}
-  const bills: Array<{ amountVnd: number; dueDate: string }> = []
-  for (const key of ['electricity', 'water']) {
-    const entry = billObj[key] as Record<string, unknown> | undefined
-    if (
-      entry &&
-      !entry.paid &&
-      typeof entry.amountVnd === 'number' &&
-      typeof entry.dueDate === 'string'
-    ) {
-      bills.push({ amountVnd: entry.amountVnd, dueDate: entry.dueDate })
+  let activeWatchers = 0
+  if (presence?.has_watchers) {
+    const {
+      rows: [r],
+    } = await db.query<{ total: number }>(
+      `SELECT count(*)::int AS total FROM proactive_watchers WHERE owner_id = $1 AND enabled = true`,
+      [ownerId],
+    )
+    activeWatchers = r?.total ?? 0
+  }
+
+  let safeUntilDate: string | null = null
+  let freeToSpendVnd: number | null = null
+  let budgetUtilizationPct: number | null = null
+
+  if (presence?.has_expenses) {
+    const exp = await computeExpenseSummary(db, ownerId)
+    budgetUtilizationPct = exp.budgetUtilizationPct
+    if (exp.remainingBudgetVnd !== null) {
+      freeToSpendVnd = exp.remainingBudgetVnd - exp.upcomingBillsTotalVnd
+      safeUntilDate =
+        freeToSpendVnd < 0
+          ? exp.upcomingBills[0]?.nextDueDate
+            ? `Hụt từ ${exp.upcomingBills[0].nextDueDate}`
+            : 'Vượt hạn mức'
+          : (exp.upcomingBills[0]?.nextDueDate ?? `${exp.monthKey}`)
+    } else if (exp.upcomingBills.length > 0) {
+      safeUntilDate = `Hóa đơn ${exp.upcomingBills[0].nextDueDate}`
     }
   }
-  bills.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-
-  let running = balance
-  let firstShortfallDate: string | null = null
-  for (const bill of bills) {
-    running -= bill.amountVnd
-    if (running < 0 && !firstShortfallDate) {
-      firstShortfallDate = bill.dueDate
-    }
-  }
-
-  const endDate = new Date(`${todayVn}T00:00:00Z`)
-  endDate.setUTCDate(endDate.getUTCDate() + 14)
-  const safeHorizon = endDate.toISOString().slice(0, 10)
 
   return {
-    safeUntilDate: firstShortfallDate ? `Hụt từ ${firstShortfallDate}` : safeHorizon,
-    freeToSpendVnd: Number.isSafeInteger(running) ? running : null,
+    upcomingDeadlines72h,
+    connectedMcpServers,
+    activeWatchers,
+    safeUntilDate,
+    freeToSpendVnd,
+    budgetUtilizationPct,
   }
 }
 
@@ -208,15 +229,17 @@ function buildBriefingSummary(
   if (pulse.pendingDecisions > 0) {
     const batchCount = items.filter((item) => item.batchEligible).length
     const batchHint = batchCount >= 2 ? ` (${batchCount} mục duyệt nhanh 1 chạm)` : ''
-    const autoHint =
-      pulse.autoActedToday > 0
-        ? ` PAPA đã tự xử lý ${pulse.autoActedToday} việc kèm nút hoàn tác.`
-        : ''
-    return `Có ${pulse.pendingDecisions} đề xuất sẵn sàng${batchHint}.${autoHint}`
+    const deadlineHint =
+      pulse.upcomingDeadlines72h > 0 ? ` · ${pulse.upcomingDeadlines72h} deadline trong 72h` : ''
+    return `Có ${pulse.pendingDecisions} đề xuất sẵn sàng${batchHint}${deadlineHint}.`
   }
 
   if (promotionOffers.length > 0) {
     return `Mọi việc đang ổn định. PAPA đề xuất nâng ${promotionOffers.length} tác vụ quen thuộc lên L2 (tự xử lý kèm hoàn tác).`
+  }
+
+  if (pulse.upcomingDeadlines72h > 0) {
+    return `Hôm nay ổn định. Bạn có ${pulse.upcomingDeadlines72h} deadline trong 72 giờ tới.`
   }
 
   if (pulse.autoActedToday > 0) {
@@ -224,7 +247,7 @@ function buildBriefingSummary(
   }
 
   if (pulse.silentPreventedToday > 0) {
-    return `Mọi thứ đều ổn định. PAPA đã chủ động chặn ${pulse.silentPreventedToday} thông báo không cần thiết giúp bạn tập trung.`
+    return `Mọi thứ đều ổn định. PAPA đã chủ động chặn ${pulse.silentPreventedToday} thông báo không cần thiết.`
   }
 
   return 'Mọi thứ đang ổn định. Không có quyết định nào cần bạn xử lý ngay lúc này.'
@@ -239,7 +262,6 @@ export async function synthesizeBriefing(
   const todayVn = getVietnamDateString(now)
   const windowKey = opts.windowKey ?? getLiveWindowKey(now)
 
-  // Expire prepared items linked to expired signals.
   await db.query(
     `UPDATE proactive_action_ledger l
      SET status = 'expired', updated_at = now()
@@ -269,8 +291,7 @@ export async function synthesizeBriefing(
     )
   const queryPendingCount = () =>
     db.query<{ total: number }>(
-      `SELECT count(*)::int AS total
-       FROM proactive_action_ledger
+      `SELECT count(*)::int AS total FROM proactive_action_ledger
        WHERE owner_id = $1 AND status = 'prepared'`,
       [ownerId],
     )
@@ -297,29 +318,23 @@ export async function synthesizeBriefing(
     }>(
       `SELECT action_class, consecutive_approved, promotion_offered_at
        FROM autonomy_policies
-       WHERE owner_id = $1
-         AND promotion_offered_at IS NOT NULL
-         AND mode <> 'auto_with_undo'
+       WHERE owner_id = $1 AND promotion_offered_at IS NOT NULL AND mode <> 'auto_with_undo'
        ORDER BY promotion_offered_at DESC
        LIMIT 10`,
       [ownerId],
     )
   const queryUrgentSignals = () =>
     db.query<{ total: number }>(
-      `SELECT count(*)::int AS total
-       FROM life_signals
-       WHERE owner_id = $1
-         AND severity = 'urgent'
+      `SELECT count(*)::int AS total FROM life_signals
+       WHERE owner_id = $1 AND severity = 'urgent'
          AND (expires_at IS NULL OR expires_at > $2)
          AND created_at >= $2::timestamptz - interval '12 hours'`,
       [ownerId, now.toISOString()],
     )
   const querySilentPrevented = () =>
     db.query<{ total: number }>(
-      `SELECT count(*)::int AS total
-       FROM proactive_attention_log
-       WHERE owner_id = $1
-         AND decision <> 'notified'
+      `SELECT count(*)::int AS total FROM proactive_attention_log
+       WHERE owner_id = $1 AND decision <> 'notified'
          AND (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = ($2::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`,
       [ownerId, now.toISOString()],
     )
@@ -332,7 +347,7 @@ export async function synthesizeBriefing(
     urgentSignalRow,
     silentPreventedRow,
     eventsToday,
-    walletPulse,
+    v2Counters,
   ] = isPool(db)
     ? await Promise.all([
         queryPrepared(),
@@ -342,7 +357,7 @@ export async function synthesizeBriefing(
         queryUrgentSignals(),
         querySilentPrevented(),
         countEventsToday(db, ownerId, todayVn),
-        computeWalletPulseSnapshot(db, ownerId, todayVn),
+        computeV2PulseCounters(db, ownerId, now),
       ])
     : [
         await queryPrepared(),
@@ -352,7 +367,7 @@ export async function synthesizeBriefing(
         await queryUrgentSignals(),
         await querySilentPrevented(),
         await countEventsToday(db, ownerId, todayVn),
-        await computeWalletPulseSnapshot(db, ownerId, todayVn),
+        await computeV2PulseCounters(db, ownerId, now),
       ]
 
   const items = preparedRows.rows.map((row) => mapBriefingItem(row, now))
@@ -372,9 +387,15 @@ export async function synthesizeBriefing(
     pendingDecisions,
     autoActedToday: autoActed.length,
     eventsToday,
-    safeUntilDate: walletPulse.safeUntilDate,
+    upcomingDeadlines72h: v2Counters.upcomingDeadlines72h,
+    connectedMcpServers: v2Counters.connectedMcpServers,
+    activeWatchers: v2Counters.activeWatchers,
+    safeUntilDate: v2Counters.safeUntilDate,
     silentPreventedToday: silentPreventedRow.rows[0]?.total ?? 0,
-    ...(walletPulse.freeToSpendVnd !== null ? { freeToSpendVnd: walletPulse.freeToSpendVnd } : {}),
+    ...(v2Counters.freeToSpendVnd !== null ? { freeToSpendVnd: v2Counters.freeToSpendVnd } : {}),
+    ...(v2Counters.budgetUtilizationPct !== null
+      ? { budgetUtilizationPct: v2Counters.budgetUtilizationPct }
+      : {}),
   }
 
   const hasUrgentPrepared = items.some((item) => item.riskLevel === 'high' || item.tier === 'L3')

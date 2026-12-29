@@ -1,15 +1,12 @@
 import {
   PersonalEventDetailWidgetSchema,
-  PersonalRideProgressWidgetSchema,
   PersonalScheduleOverviewWidgetSchema,
   type HitlAction,
   type PersonalCalendarSource,
   type PersonalEventDetailWidget,
   type PersonalEventStatus,
-  type PersonalRideProgressWidget,
   type PersonalScheduleOverviewWidget,
 } from '../../../shared/generative-ui.ts'
-import { rideSteps, simulatedRideProgress } from '../../../shared/simulated-ride.ts'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CASE_PATH_RE = /^\/(?!\/)[a-z0-9/_-]+$/
@@ -268,163 +265,6 @@ function resolveDecisionNotice(
   }
 }
 
-export function rideProgressWidget(
-  item: CaseView,
-  now = Date.now(),
-): PersonalRideProgressWidget | undefined {
-  const caseId = resolveCaseId(item)
-  if (!caseId) return undefined
-  const decision = item.decision
-  if (decision?.action !== 'ride' || decision.by === 'agent') return undefined
-
-  const version =
-    typeof item.version === 'number' && Number.isInteger(item.version) && item.version >= 1
-      ? item.version
-      : 1
-  const eventTitle = clip(item.event.title || 'Cuộc hẹn', 300)
-  const originLabel = clip(item.origin?.label || 'Điểm xuất phát đã chọn', 240)
-  const destinationLabel = clip(item.destination?.label || item.event.location || eventTitle, 240)
-  const pickupMinutes =
-    typeof item.plan?.ride?.pickupMinutes === 'number' &&
-    Number.isSafeInteger(item.plan.ride.pickupMinutes)
-      ? item.plan.ride.pickupMinutes
-      : null
-  const directionsUrl = safeHttpsUrl(item.plan?.directionsUrl)
-  const decidedAt = safeIso(decision.decidedAt) ?? new Date(now).toISOString()
-  const isCancelled = decision.rideStatus === 'cancelled'
-  const { index } = simulatedRideProgress(decidedAt, pickupMinutes, now)
-  const casePath = resolveCasePath(item, caseId)
-  const editable = isEventEditable(item.event, item.editable)
-  const choiceExpiresMs = item.choiceExpiresAt ? Date.parse(item.choiceExpiresAt) : NaN
-  const startAtMs = item.event.startAt ? Date.parse(item.event.startAt) : NaN
-  const canSwitch =
-    !isCancelled &&
-    (Number.isFinite(choiceExpiresMs)
-      ? choiceExpiresMs > now
-      : !Number.isFinite(startAtMs) || startAtMs > now)
-
-  const hitlActions: HitlAction[] = []
-  if (canSwitch) {
-    hitlActions.push({
-      id: 'ride-switch-self',
-      kind: 'api',
-      label: 'Đổi sang Tự đi',
-      variant: 'secondary',
-      icon: 'check',
-      disabled: false,
-      request: {
-        method: 'POST',
-        endpoint: `/api/appointments/cases/${caseId}/decision`,
-        body: { action: 'self', replace: true },
-        versionField: 'version',
-        expectedVersion: version,
-        sessionBound: true,
-      },
-      onSuccess: {
-        kind: 'replace_widget',
-        successMessage: 'Đã chuyển sang phương án Tự đi.',
-      },
-      onConflict: 'reload_widget',
-    })
-    hitlActions.push({
-      id: 'ride-cancel',
-      kind: 'api',
-      label: 'Hủy chuyến xe',
-      variant: 'danger',
-      icon: 'alert',
-      disabled: false,
-      request: {
-        method: 'POST',
-        endpoint: `/api/appointments/cases/${caseId}/decision`,
-        body: { action: 'cancel', replace: true },
-        versionField: 'version',
-        expectedVersion: version,
-        sessionBound: true,
-      },
-      onSuccess: {
-        kind: 'replace_widget',
-        successMessage: 'Đã hủy chuyến xe.',
-      },
-      onConflict: 'reload_widget',
-    })
-  }
-  if (directionsUrl && hitlActions.length < 4) {
-    hitlActions.push({
-      id: 'ride-directions',
-      kind: 'navigate',
-      label: 'Xem tuyến',
-      variant: 'secondary',
-      icon: 'external',
-      disabled: false,
-      href: directionsUrl,
-      external: true,
-    })
-  }
-  if (hitlActions.length < 4) {
-    if (editable) {
-      hitlActions.push({
-        id: 'ride-reschedule',
-        kind: 'chat_prompt',
-        label: 'Đổi giờ',
-        variant: 'ghost',
-        icon: 'clock',
-        disabled: false,
-        prompt: `Đổi giờ cuộc hẹn “${clip(eventTitle, 80)}” sang `,
-        mode: 'prefill',
-        focusId: caseId,
-      })
-    } else {
-      hitlActions.push({
-        id: 'ride-other-plan',
-        kind: 'chat_prompt',
-        label: 'Tìm phương án khác',
-        variant: 'ghost',
-        icon: 'arrow',
-        disabled: false,
-        prompt: 'Mình muốn đổi phương án cho cuộc hẹn này, gợi ý giúp mình',
-        mode: 'send',
-        focusId: caseId,
-      })
-    }
-  }
-
-  const result = PersonalRideProgressWidgetSchema.safeParse({
-    id: `personal:ride:${sanitizeId(caseId)}`,
-    type: 'personal.ride_progress',
-    domain: 'personal',
-    source: 'sandbox',
-    sourceDetail: 'Đặt xe',
-    version,
-    title: 'Chuyến xe của bạn',
-    subtitle: eventTitle,
-    ...(casePath ? { caseRef: { caseKind: 'appointment', caseId, path: casePath } } : {}),
-    data: {
-      caseId,
-      eventTitle,
-      rideStatus: isCancelled ? 'cancelled' : rideSteps[index].status,
-      decidedAt,
-      pickupMinutes,
-      originLabel,
-      destinationLabel,
-      directionsUrl,
-      steps: rideSteps.map(({ key, label }, step) => ({
-        key,
-        label,
-        state: isCancelled
-          ? 'upcoming'
-          : step < index
-            ? 'done'
-            : step === index
-              ? 'current'
-              : 'upcoming',
-      })),
-      trialDisclaimer: 'Thời gian đón và tiến trình chuyến xe được cập nhật trực tiếp trên PAPA.',
-    },
-    hitlActions: hitlActions.slice(0, 4),
-  })
-  return result.success ? result.data : undefined
-}
-
 export function eventDetailWidget(
   item: CaseView,
   options: {
@@ -489,24 +329,14 @@ export function eventDetailWidget(
     if (isTravel && !hasDeparted && (!hasUserDecision || item.decision?.action === 'cancel')) {
       hitlActions.push({
         id: 'event-book-ride',
-        kind: 'api',
-        label: 'Đặt xe',
-        variant: 'primary',
-        icon: 'car',
+        kind: 'chat_prompt',
+        label: 'Mở tuyến di chuyển',
+        variant: 'secondary',
+        icon: 'arrow',
         disabled: false,
-        request: {
-          method: 'POST',
-          endpoint: `/api/appointments/cases/${caseId}/decision`,
-          body: { action: 'ride', ...replaceFlag },
-          versionField: 'version',
-          expectedVersion: version,
-          sessionBound: true,
-        },
-        onSuccess: {
-          kind: 'replace_widget',
-          successMessage: 'Đã xác nhận đặt xe.',
-        },
-        onConflict: 'reload_widget',
+        prompt: `Kiểm tra thời gian di chuyển và gợi ý giờ xuất phát cho “${clip(title, 80)}”`,
+        mode: 'send',
+        ...(focusId ? { focusId } : {}),
       })
       hitlActions.push({
         id: 'event-choose-self',
@@ -619,25 +449,15 @@ export function eventDetailWidget(
     } else if (item.decision?.action === 'self' && item.decision.by !== 'agent') {
       if (isTravel && !hasDeparted) {
         hitlActions.push({
-          id: 'event-switch-ride',
-          kind: 'api',
-          label: 'Đổi sang đặt xe',
+          id: 'event-switch-directions',
+          kind: 'chat_prompt',
+          label: 'Kiểm tra tuyến đường',
           variant: 'secondary',
-          icon: 'car',
+          icon: 'arrow',
           disabled: false,
-          request: {
-            method: 'POST',
-            endpoint: `/api/appointments/cases/${caseId}/decision`,
-            body: { action: 'ride', replace: true },
-            versionField: 'version',
-            expectedVersion: version,
-            sessionBound: true,
-          },
-          onSuccess: {
-            kind: 'replace_widget',
-            successMessage: 'Đã chuyển sang đặt xe.',
-          },
-          onConflict: 'reload_widget',
+          prompt: `Xem lại tuyến đường và dự báo thời tiết cho “${clip(title, 80)}”`,
+          mode: 'send',
+          ...(focusId ? { focusId } : {}),
         })
       }
       hitlActions.push({
@@ -901,14 +721,7 @@ export function scheduleOverviewWidget(params: {
   return result.success ? result.data : undefined
 }
 
-export function appointmentWidgets(
-  item: CaseView,
-  now = Date.now(),
-): (PersonalRideProgressWidget | PersonalEventDetailWidget)[] {
-  if (item.decision?.action === 'ride' && item.decision.by !== 'agent') {
-    const ride = rideProgressWidget(item, now)
-    if (ride) return [ride]
-  }
+export function appointmentWidgets(item: CaseView, now = Date.now()): PersonalEventDetailWidget[] {
   const detail = eventDetailWidget(item, { now })
   return detail ? [detail] : []
 }

@@ -9,11 +9,8 @@ type ApiAction = Extract<HitlAction, { kind: 'api' }>
 function renderActionIcon(icon?: HitlAction['icon']) {
   if (!icon) return null
   if (
-    icon === 'bag' ||
     icon === 'wallet' ||
     icon === 'calendar' ||
-    icon === 'car' ||
-    icon === 'ticket' ||
     icon === 'phone' ||
     icon === 'arrow' ||
     icon === 'check' ||

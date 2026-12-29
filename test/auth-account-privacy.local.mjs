@@ -24,6 +24,7 @@ test(
     process.env.PAPA_AI = '0'
     await runMigrations({ connectionString: database, logger() {} })
     const pool = new pg.Pool({ connectionString: database })
+    await pool.query('DELETE FROM app_auth_attempts')
     const app = buildApp({ pool, auth: { enabled: true, origin } })
     t.after(async () => {
       await app.close()
@@ -127,13 +128,26 @@ test(
       'INSERT INTO appointment_calendar_connections (recipient,refresh_token_ciphertext) VALUES ($1,$2)',
       [id, sealToken(key, 'calendar-fixture', id)],
     )
+    await pool.query(
+      `INSERT INTO owner_ai_providers (owner_id, provider, label, api_key_ciphertext, default_model)
+       VALUES ($1, 'openai', 'Test BYOK', 'byok-cipher-fixture', 'gpt-4.1-mini')`,
+      [id],
+    )
+    await pool.query(
+      `INSERT INTO mcp_servers (owner_id, slug, name, transport, endpoint_url, headers_ciphertext, env_ciphertext)
+       VALUES ($1, 'test-mcp', 'Test MCP', 'streamable_http', 'https://example.com/mcp', 'mcp-header-fixture', 'mcp-env-fixture')`,
+      [id],
+    )
     const exported = await request('/api/auth/data/export', { cookie: current })
     assert.equal(exported.statusCode, 200, exported.body)
     assert.equal(exported.json().account.id, id)
     assert.equal(exported.json().agent_conversational_memories.length, 1)
     assert.equal(exported.json().personal_profiles[0].display_name, 'Test profile')
     assert.equal(exported.json().appointment_calendar_connections.length, 1)
-    assert.doesNotMatch(exported.body, /password_hash|refresh_token_ciphertext|calendar-fixture/)
+    assert.doesNotMatch(
+      exported.body,
+      /password_hash|refresh_token_ciphertext|calendar-fixture|api_key_ciphertext|headers_ciphertext|env_ciphertext|byok-cipher-fixture|mcp-header-fixture|mcp-env-fixture/,
+    )
     assert.equal((await post('/api/auth/memory', { enabled: false }, current)).statusCode, 204)
     const disabled = (await request('/api/auth/data/export', { cookie: current })).json()
     assert.equal(disabled.agent_conversational_memories.length, 0)
@@ -163,6 +177,14 @@ test(
     assert.equal((await request('/api/auth/session', { cookie: current })).json().account, null)
     assert.equal(
       (await pool.query('SELECT 1 FROM personal_profiles WHERE recipient=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM owner_ai_providers WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM mcp_servers WHERE owner_id=$1', [id])).rowCount,
       0,
     )
     await assert.rejects(

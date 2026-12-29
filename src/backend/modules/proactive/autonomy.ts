@@ -18,6 +18,7 @@ import {
   type RiskLevel,
   type UpdateAutonomyRequest,
 } from '../../../shared/proactive.ts'
+import { executeMcpTool } from '../mcp-hub/client.ts'
 import { transaction } from '../../platform/transaction.mjs'
 import {
   DEFAULT_DAILY_PUSH_CAP,
@@ -587,62 +588,44 @@ async function applyActionSideEffect(
         }
       }
     }
-  } else if (row.action_class === 'shopping_branch_swap') {
-    const nextBranch = typeof payload.nextBranch === 'string' ? payload.nextBranch : null
-    const nextTotalVnd =
-      typeof payload.nextTotalVnd === 'number' && Number.isSafeInteger(payload.nextTotalVnd)
-        ? payload.nextTotalVnd
-        : null
-    if (nextBranch) {
-      const {
-        rows: [existing],
-      } = await client.query<{ conversation: Record<string, unknown> }>(
-        'SELECT conversation FROM shopping_conversations WHERE recipient = $1::uuid',
-        [ownerId],
+  } else if (
+    row.action_class === 'mcp_l1_action' ||
+    row.action_class === 'mcp_l3_tool_call' ||
+    row.action_class === 'os_external_action' ||
+    row.action_class.startsWith('mcp_l3:')
+  ) {
+    const authoritative = row.forward_payload ?? {}
+    const serverId = typeof authoritative.serverId === 'string' ? authoritative.serverId : null
+    const toolName = typeof authoritative.toolName === 'string' ? authoritative.toolName : null
+    const args =
+      authoritative.arguments &&
+      typeof authoritative.arguments === 'object' &&
+      !Array.isArray(authoritative.arguments)
+        ? (authoritative.arguments as Record<string, unknown>)
+        : {}
+    if (!serverId || !toolName) {
+      throw new AutonomyError(
+        400,
+        'mcp-payload-incomplete',
+        'Đề xuất công cụ MCP thiếu serverId hoặc toolName.',
       )
-      if (existing?.conversation) {
-        const prevConversation = existing.conversation
-        const prevView = (prevConversation.view as Record<string, unknown>) ?? {}
-        const prevPlan = (prevView.plan as Record<string, unknown>) ?? {}
-        const updatedConversation = {
-          ...prevConversation,
-          view: {
-            ...prevView,
-            plan: {
-              ...prevPlan,
-              branch: nextBranch,
-              ...(nextTotalVnd !== null ? { total: nextTotalVnd } : {}),
-            },
-          },
-        }
-        await client.query(
-          'UPDATE shopping_conversations SET conversation = $2::jsonb WHERE recipient = $1::uuid',
-          [ownerId, JSON.stringify(updatedConversation)],
-        )
-        return {
-          ...existingUndo,
-          previousBranch: typeof prevPlan.branch === 'string' ? prevPlan.branch : null,
-          previousTotalVnd: typeof prevPlan.total === 'number' ? prevPlan.total : null,
-        }
-      }
     }
-  } else if (row.action_class === 'watch_archive') {
-    const watchId = typeof payload.watchId === 'string' ? payload.watchId : null
-    if (isUuid(watchId)) {
-      const {
-        rows: [existing],
-      } = await client.query<{ state: string }>(
-        'SELECT state FROM workshop_watches WHERE id = $1::uuid AND recipient = $2::uuid',
-        [watchId, ownerId],
+    const poolRef = { query: client.query.bind(client) } as unknown as Pool
+    const execution = await executeMcpTool(poolRef, ownerId, serverId, toolName, args)
+    if (execution.isError) {
+      throw new AutonomyError(
+        502,
+        'mcp-execution-error',
+        `Công cụ MCP "${toolName}" trả lỗi khi thực thi.`,
       )
-      if (existing) {
-        await client.query(
-          `UPDATE workshop_watches SET state = 'dismissed', updated_at = now()
-           WHERE id = $1::uuid AND recipient = $2::uuid`,
-          [watchId, ownerId],
-        )
-        return { ...existingUndo, watchId, previousState: existing.state }
-      }
+    }
+    return {
+      ...existingUndo,
+      actionClass: row.action_class,
+      serverId,
+      toolName,
+      executionResult: execution.content,
+      appliedAt: new Date().toISOString(),
     }
   } else if (row.action_class === 'calendar_external_write') {
     const authoritative = row.forward_payload ?? {}
@@ -727,77 +710,6 @@ async function executeUndoRollback(
           [caseId, ownerId, JSON.stringify(restoredPlan), prevReminder],
         )
       }
-    }
-    return true
-  }
-
-  if (row.action_class === 'shopping_branch_swap') {
-    const previousBranch = typeof undo.previousBranch === 'string' ? undo.previousBranch : null
-    const previousTotalVnd =
-      typeof undo.previousTotalVnd === 'number' && Number.isSafeInteger(undo.previousTotalVnd)
-        ? undo.previousTotalVnd
-        : null
-    if (previousBranch || previousTotalVnd !== null) {
-      const {
-        rows: [existing],
-      } = await client.query<{ conversation: Record<string, unknown> }>(
-        'SELECT conversation FROM shopping_conversations WHERE recipient = $1::uuid',
-        [ownerId],
-      )
-      if (existing?.conversation) {
-        const conv = existing.conversation
-        const view = (conv.view as Record<string, unknown>) ?? {}
-        const plan = (view.plan as Record<string, unknown>) ?? {}
-        const restored = {
-          ...conv,
-          view: {
-            ...view,
-            plan: {
-              ...plan,
-              ...(previousBranch ? { branch: previousBranch } : {}),
-              ...(previousTotalVnd !== null ? { total: previousTotalVnd } : {}),
-            },
-          },
-        }
-        await client.query(
-          'UPDATE shopping_conversations SET conversation = $2::jsonb WHERE recipient = $1::uuid',
-          [ownerId, JSON.stringify(restored)],
-        )
-      }
-    }
-    return true
-  }
-
-  if (row.action_class === 'watch_archive') {
-    const watchId = typeof undo.watchId === 'string' ? undo.watchId : null
-    const previousState =
-      typeof undo.previousState === 'string' &&
-      ['suggested', 'interested', 'dismissed', 'registered'].includes(undo.previousState)
-        ? undo.previousState
-        : 'interested'
-    if (isUuid(watchId)) {
-      await client.query(
-        `UPDATE workshop_watches SET state = $3, updated_at = now()
-         WHERE id = $1::uuid AND recipient = $2::uuid`,
-        [watchId, ownerId, previousState],
-      )
-    }
-    return true
-  }
-
-  if (row.action_class === 'memory_cascade' || row.action_class === 'memory_derived_match') {
-    const watchId = typeof undo.watchId === 'string' ? undo.watchId : null
-    const previousState =
-      typeof undo.previousState === 'string' &&
-      ['suggested', 'interested', 'dismissed', 'registered'].includes(undo.previousState)
-        ? undo.previousState
-        : null
-    if (isUuid(watchId) && previousState) {
-      await client.query(
-        `UPDATE workshop_watches SET state = $3, updated_at = now()
-         WHERE id = $1::uuid AND recipient = $2::uuid`,
-        [watchId, ownerId, previousState],
-      )
     }
     return true
   }

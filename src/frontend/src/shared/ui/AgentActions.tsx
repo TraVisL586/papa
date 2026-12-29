@@ -10,7 +10,6 @@ import {
 } from '../../features/appointments/CalendarChange'
 import type { CalendarCapabilities } from '../../features/appointments/calendar-capabilities'
 import { SourceLabel } from './SourceLabel'
-import { shoppingConversationHref } from '../../features/shopping/chat'
 import type { GenerativeWidget, PersonalCalendarDiffWidget } from '../../../../shared/generative-ui'
 
 type AppointmentAction = {
@@ -31,20 +30,16 @@ const links = {
     label: 'Điền lịch mới',
     icon: 'calendar',
   },
-  'open-finance': { href: '/tai-chinh', label: 'Mở ví và hóa đơn', icon: 'wallet' },
-  'open-repayment': { href: '/tai-chinh', label: 'Mở hồ sơ đối soát', icon: 'wallet' },
-  'open-shopping': { href: '/mua-sam', label: 'Mở Abby và giỏ hàng', icon: 'bag' },
-  'open-workshop': { href: '/workshop', label: 'Mở Sự kiện', icon: 'ticket' },
+  'open-expenses': { href: '/chi-tieu', label: 'Mở Chi tiêu & Hóa đơn', icon: 'wallet' },
+  'open-study': { href: '/hoc-tap', label: 'Mở Lịch học .ics', icon: 'calendar' },
+  'open-hub': { href: '/ket-noi', label: 'Mở BYOK & MCP Hub', icon: 'settings' },
 } as const
 export type AgentAction =
   | AppointmentAction
   | { kind: 'create-calendar-event'; draft?: CalendarDraft; draftGroup?: string }
   | { kind: 'change-calendar-event'; id: string; proposal?: CalendarEditProposal }
-  | { kind: 'open-finance-case'; id: string }
-  | { kind: 'open-shopping'; conversationId?: string }
   | {
-      kind:
-        Exclude<keyof typeof links, 'create-calendar-event' | 'open-shopping'> | 'connect-calendar'
+      kind: Exclude<keyof typeof links, 'create-calendar-event'> | 'connect-calendar'
       id?: string
       label?: string
     }
@@ -440,7 +435,7 @@ export function AgentActions({
   actions,
   onFocus,
   turnId,
-  conversationId,
+  conversationId: _conversationId,
   calendarDraftRevisions,
   calendarCapabilities,
   widgets,
@@ -586,18 +581,6 @@ export function AgentActions({
         </button>,
       ]
     }
-    if (action.kind === 'open-shopping')
-      return [
-        <a
-          key={action.kind}
-          className="agent-quick-action"
-          href={shoppingConversationHref(action.conversationId ?? conversationId)}
-        >
-          <Icon name="bag" />
-          <span>Tiếp tục trong Mua sắm</span>
-          <Icon name="arrow" />
-        </a>,
-      ]
     if (action.kind === 'appointment') {
       return [
         <details
@@ -638,29 +621,9 @@ export function AgentActions({
         </details>,
       ]
     }
-    if (action.kind === 'open-finance-case')
-      return [
-        <a
-          key={action.id}
-          className="agent-quick-action"
-          href={'/tai-chinh/doi-soat/' + encodeURIComponent(action.id)}
-        >
-          <Icon name="wallet" />
-          <span>Xem hồ sơ đối soát</span>
-          <Icon name="arrow" />
-        </a>,
-      ]
     const { href, icon, label } = links[action.kind]
-    const targetHref =
-      action.kind === 'open-workshop' && action.id
-        ? `/workshop/${encodeURIComponent(action.id)}`
-        : action.kind === 'open-repayment' && action.id
-          ? `/tai-chinh/doi-soat/${encodeURIComponent(action.id)}`
-          : href
-    const targetLabel =
-      (action.kind === 'open-workshop' || action.kind === 'open-repayment') && action.label
-        ? action.label
-        : label
+    const targetHref = href
+    const targetLabel = action.label || label
     return [
       <a
         key={`${action.kind}:${action.id ?? actionIndex}`}

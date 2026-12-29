@@ -1,0 +1,509 @@
+import { randomUUID } from 'node:crypto'
+import { tool } from 'ai'
+import type { Pool } from 'pg'
+import { z } from 'zod'
+import { GenerativeWidgetSchema, type GenerativeWidget } from '../../../../shared/generative-ui.ts'
+import { computeExpenseSummary, logExpenseEntry } from '../../expenses/service.ts'
+import { executeMcpTool } from '../../mcp-hub/client.ts'
+import { rankMcpTools } from '../../mcp-hub/discovery.ts'
+import { loadOwnerCachedTools } from '../../mcp-hub/routes.ts'
+import { createPreparedAction } from '../../proactive/autonomy.ts'
+import { listUpcomingDeadlines } from '../../study/service.ts'
+import { runWatcherById } from '../../proactive/watchers.ts'
+
+export type CoreToolsContext = {
+  pool: Pool | null
+  ownerId: string
+  signal: AbortSignal
+  emitWidget: (widget: GenerativeWidget) => void
+  appointments?: {
+    listUpcoming?: (ownerId: string) => Promise<unknown[]>
+  }
+}
+
+function summarizeArgsPreview(
+  args: Record<string, unknown>,
+): Array<{ label: string; value: string }> {
+  return Object.entries(args)
+    .slice(0, 8)
+    .map(([label, val]) => ({
+      label: label.slice(0, 80),
+      value: (typeof val === 'string' ? val : JSON.stringify(val ?? null)).slice(0, 240),
+    }))
+}
+
+export function createUnifiedCoreTools(ctx: CoreToolsContext) {
+  const { pool, ownerId, signal, emitWidget } = ctx
+
+  return {
+    calendar_read: tool({
+      description: 'Read upcoming personal appointments and calendar events stored for this user.',
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(12).default(8),
+      }),
+      execute: async ({ limit }) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        if (!/^[0-9a-f-]{36}$/i.test(ownerId)) {
+          return { ok: true, events: [], note: 'Guest session has no linked Google Calendar.' }
+        }
+        const { rows } = await pool.query<{
+          id: string
+          event: Record<string, unknown>
+          source: string
+        }>(
+          `SELECT id, event, source FROM appointment_cases
+           WHERE recipient = $1::uuid
+           ORDER BY updated_at DESC
+           LIMIT $2`,
+          [ownerId, limit],
+        )
+        const events = rows.map((r) => ({
+          id: r.id,
+          source: r.source,
+          title: String(r.event?.title ?? 'Cuộc hẹn'),
+          status: String(r.event?.status ?? 'missing-location'),
+          startAt: typeof r.event?.startAt === 'string' ? r.event.startAt : null,
+          endAt: typeof r.event?.endAt === 'string' ? r.event.endAt : null,
+          location: typeof r.event?.location === 'string' ? r.event.location : null,
+        }))
+        emitWidget({
+          id: `cal-overview-${randomUUID().slice(0, 8)}`,
+          type: 'generic.timeline',
+          domain: 'personal',
+          source: 'live',
+          sourceDetail: 'Lịch PAPA',
+          version: 1,
+          title: 'Lịch sắp tới của bạn',
+          data: {
+            rangeLabel: `${events.length} sự kiện gần nhất`,
+            entries: events.map((ev) => ({
+              id: ev.id,
+              timeLabel: ev.startAt
+                ? new Date(ev.startAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+                : 'Chưa rõ giờ',
+              title: ev.title,
+              subtitle: ev.location ?? undefined,
+              tag: ev.source === 'google' ? 'Google' : 'PAPA',
+              tone: ev.status === 'cancelled' ? 'danger' : 'neutral',
+            })),
+          },
+          hitlActions: [],
+        })
+        return { ok: true, count: events.length, events }
+      },
+    }),
+
+    calendar_propose_write: tool({
+      description:
+        'Propose creating or updating an external calendar event. Hard-locked at L3: never writes directly, always emits an inline HITL confirmation card.',
+      inputSchema: z.object({
+        title: z.string().trim().min(1).max(200),
+        startAt: z.string().datetime({ offset: true }),
+        endAt: z.string().datetime({ offset: true }),
+        location: z.string().trim().max(240).default(''),
+        reason: z.string().trim().max(240).default('Đề xuất từ trợ lý PAPA'),
+      }),
+      execute: async ({ title, startAt, endAt, location, reason }) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        const action = await createPreparedAction(pool, {
+          ownerId,
+          actionClass: 'calendar_external_write',
+          tier: 'L3',
+          riskLevel: 'high',
+          title: `Ghi lịch Google Calendar: ${title}`,
+          summary: reason,
+          whyNow: 'Ghi/sửa lịch ngoài hệ thống luôn khóa cứng ở L3 và chờ bạn xác nhận.',
+          sourceLabel: 'Thật',
+          targetRoute: '/ca-nhan',
+          forwardPayload: {
+            domain: 'personal',
+            eventTitle: title,
+            proposedStartAt: startAt,
+            proposedEndAt: endAt,
+            location,
+          },
+        })
+        emitWidget({
+          id: `cal-confirm-${action.id.slice(0, 8)}`,
+          type: 'generic.action_confirm',
+          domain: 'personal',
+          source: 'live',
+          sourceDetail: 'Khóa an toàn L3',
+          version: 1,
+          title: `Xác nhận ghi lịch: ${title}`,
+          data: {
+            actionId: action.id,
+            serviceName: 'Google Calendar',
+            toolName: 'calendar_external_write',
+            tier: 'L3',
+            riskReason: 'Thay đổi lịch ngoài hệ thống có thể ảnh hưởng người tham dự.',
+            previewFields: [
+              { label: 'Tiêu đề', value: title },
+              {
+                label: 'Bắt đầu',
+                value: new Date(startAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }),
+              },
+              {
+                label: 'Kết thúc',
+                value: new Date(endAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }),
+              },
+              ...(location ? [{ label: 'Địa điểm', value: location }] : []),
+            ],
+          },
+          hitlActions: [],
+        })
+        return { ok: true, status: 'pending_l3_confirmation', actionId: action.id }
+      },
+    }),
+
+    expenses_summary: tool({
+      description:
+        'Read the user real monthly expenses, income, budget limit utilization, and upcoming recurring bills.',
+      inputSchema: z.object({
+        monthKey: z
+          .string()
+          .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+          .optional(),
+      }),
+      execute: async ({ monthKey }) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        const summary = await computeExpenseSummary(pool, ownerId, monthKey)
+        const tone =
+          summary.budgetUtilizationPct === null
+            ? 'neutral'
+            : summary.budgetUtilizationPct >= 100
+              ? 'danger'
+              : summary.budgetUtilizationPct >= 80
+                ? 'warn'
+                : 'good'
+        emitWidget({
+          id: `exp-summary-${randomUUID().slice(0, 8)}`,
+          type: 'generic.kv_card',
+          domain: 'finance',
+          source: 'live',
+          sourceDetail: 'Sổ chi tiêu thực',
+          version: 1,
+          title: `Tổng quan chi tiêu · ${summary.monthKey}`,
+          data: {
+            metrics: [
+              {
+                label: 'Đã chi',
+                value: `${summary.expenseVnd.toLocaleString('vi-VN')}đ`,
+                mono: true,
+                tone,
+              },
+              {
+                label: 'Thu nhập',
+                value: `${summary.incomeVnd.toLocaleString('vi-VN')}đ`,
+                mono: true,
+                tone: 'good',
+              },
+              {
+                label: 'Hóa đơn 14 ngày',
+                value: `${summary.upcomingBillsTotalVnd.toLocaleString('vi-VN')}đ`,
+                mono: true,
+                tone: summary.upcomingBills.length > 0 ? 'warn' : 'neutral',
+              },
+              ...(summary.budgetUtilizationPct !== null
+                ? [
+                    {
+                      label: 'Dùng ngân sách',
+                      value: `${summary.budgetUtilizationPct}%`,
+                      mono: true,
+                      tone: tone as 'neutral' | 'good' | 'warn' | 'danger',
+                    },
+                  ]
+                : []),
+            ],
+            notes:
+              summary.upcomingBills.length > 0
+                ? `Hóa đơn gần nhất: ${summary.upcomingBills[0].label} (${summary.upcomingBills[0].nextDueDate}).`
+                : undefined,
+          },
+          hitlActions: [],
+        })
+        return { ok: true, summary }
+      },
+    }),
+
+    expenses_log: tool({
+      description: 'Log a real expense or income entry into the user personal expense ledger.',
+      inputSchema: z.object({
+        amountVnd: z.number().int().positive().safe(),
+        kind: z.enum(['expense', 'income']).default('expense'),
+        category: z.string().trim().min(1).max(60),
+        note: z.string().trim().max(240).default(''),
+      }),
+      execute: async (input) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        const logged = await logExpenseEntry(pool, ownerId, { ...input, source: 'agent' })
+        return { ok: true, ...logged }
+      },
+    }),
+
+    study_list_deadlines: tool({
+      description:
+        'List upcoming study assignments and deadlines synced from Moodle / Courses UIT .ics feeds.',
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(20).default(10),
+      }),
+      execute: async ({ limit }) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        const deadlines = await listUpcomingDeadlines(pool, ownerId, { limit })
+        if (deadlines.length > 0) {
+          emitWidget({
+            id: `study-list-${randomUUID().slice(0, 8)}`,
+            type: 'generic.checklist',
+            domain: 'study',
+            source: 'live',
+            sourceDetail: 'Lịch học .ics',
+            version: 1,
+            title: 'Deadline học tập sắp tới',
+            data: {
+              summary: `${deadlines.length} mục đang mở`,
+              items: deadlines.slice(0, 12).map((d) => {
+                const hours = (Date.parse(d.dueAt) - Date.now()) / 3_600_000
+                return {
+                  id: d.id,
+                  title: d.title,
+                  subtitle: d.courseName,
+                  meta: new Date(d.dueAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }),
+                  badge: hours <= 6 ? 'Gấp' : hours <= 48 ? '48h' : undefined,
+                  checked: d.status === 'completed',
+                  urgency: hours <= 6 ? 'urgent' : hours <= 48 ? 'attention' : 'calm',
+                }
+              }),
+            },
+            hitlActions: [],
+          })
+        }
+        return { ok: true, count: deadlines.length, deadlines }
+      },
+    }),
+
+    zalo_draft_message: tool({
+      description:
+        'Draft a clean Vietnamese/English message for Zalo/Telegram/Email with a 1-click Copy card. Never sends automatically.',
+      inputSchema: z.object({
+        recipientLabel: z.string().trim().min(1).max(100),
+        subject: z.string().trim().max(120).optional(),
+        draftText: z.string().trim().min(1).max(2000),
+      }),
+      execute: async ({ recipientLabel, subject, draftText }) => {
+        emitWidget({
+          id: `draft-${randomUUID().slice(0, 8)}`,
+          type: 'generic.media_card',
+          domain: 'personal',
+          source: 'live',
+          sourceDetail: 'Zalo Draft Helper',
+          version: 1,
+          title: subject
+            ? `Bản nháp gửi ${recipientLabel}: ${subject}`
+            : `Bản nháp gửi ${recipientLabel}`,
+          data: {
+            kind: 'draft',
+            title: recipientLabel,
+            subtitle: 'Bản nháp sẵn sàng — bấm Sao chép để gửi an toàn qua Zalo/Telegram',
+            body: draftText,
+            copyText: draftText,
+            meta: 'Zero-risk · Không tự động gửi tin nhắn',
+          },
+          hitlActions: [],
+        })
+        return {
+          ok: true,
+          note: 'Draft displayed with 1-click Copy. If user wants direct send via a self-installed local Zalo MCP, discover that server tool and invoke_mcp_tool (will require L3 HITL confirmation).',
+        }
+      },
+    }),
+
+    watcher_list: tool({
+      description: 'List the user custom proactive watchers and their latest run summaries.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        const { rows } = await pool.query<{
+          id: string
+          name: string
+          source_kind: string
+          interval_minutes: number
+          enabled: boolean
+          last_summary: string | null
+        }>(
+          'SELECT id, name, source_kind, interval_minutes, enabled, last_summary FROM proactive_watchers WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 20',
+          [ownerId],
+        )
+        return { ok: true, watchers: rows }
+      },
+    }),
+
+    watcher_create: tool({
+      description: 'Create a recurring proactive watcher over study_ics, expenses, or calendar.',
+      inputSchema: z.object({
+        name: z.string().trim().min(1).max(120),
+        sourceKind: z.enum(['study_ics', 'expenses', 'calendar']),
+        intervalMinutes: z.number().int().min(15).max(1440).default(60),
+        conditionSpec: z.record(z.unknown()).default({}),
+      }),
+      execute: async ({ name, sourceKind, intervalMinutes, conditionSpec }) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        const {
+          rows: [created],
+        } = await pool.query<{ id: string }>(
+          `INSERT INTO proactive_watchers (owner_id, name, source_kind, interval_minutes, condition_spec, tier, enabled)
+           VALUES ($1, $2, $3, $4, $5::jsonb, 'L1', true)
+           RETURNING id`,
+          [ownerId, name, sourceKind, intervalMinutes, JSON.stringify(conditionSpec)],
+        )
+        const ran = await runWatcherById(pool, ownerId, created.id).catch(() => null)
+        return { ok: true, watcherId: created.id, initialRun: ran }
+      },
+    }),
+
+    discover_mcp_tools: tool({
+      description:
+        'Lazily search the user connected MCP servers (Spotify, Moodle, Obsidian, GitHub, Firefly III, Actual Budget, Screenpipe, ActivityWatch, Local OS Companion, Zalo local stdio, etc.) for relevant tools before calling invoke_mcp_tool.',
+      inputSchema: z.object({
+        query: z.string().trim().min(1).max(200),
+        limit: z.number().int().min(1).max(10).default(6),
+      }),
+      execute: async ({ query, limit }) => {
+        if (!pool) return { ok: true, tools: [] }
+        const cached = await loadOwnerCachedTools(pool, ownerId, { onlyEnabledServers: true })
+        const matches = rankMcpTools(cached, query, limit)
+        return {
+          ok: true,
+          totalCachedTools: cached.length,
+          matches: matches.map((m) => ({
+            serverId: m.serverId,
+            serverName: m.serverName,
+            serverSlug: m.serverSlug,
+            toolName: m.toolName,
+            description: m.description,
+            defaultTier: m.defaultTier,
+            hardLockedL3: m.hardLockedL3,
+            inputSchema: m.inputSchema,
+            score: m.score,
+          })),
+        }
+      },
+    }),
+
+    invoke_mcp_tool: tool({
+      description:
+        'Call a tool discovered via discover_mcp_tools. Read-only (L0) tools execute immediately; L1 and L3 tools (send, delete, pay, exec, write, open_target) ALWAYS queue a HITL confirmation card and never auto-execute.',
+      inputSchema: z.object({
+        serverId: z.string().uuid(),
+        toolName: z.string().trim().min(1).max(160),
+        arguments: z.record(z.unknown()).default({}),
+        reason: z.string().trim().max(240).default('Thực thi qua trợ lý PAPA'),
+      }),
+      execute: async ({ serverId, toolName, arguments: args, reason }) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        const cached = await loadOwnerCachedTools(pool, ownerId, { onlyEnabledServers: true })
+        const meta = cached.find((t) => t.serverId === serverId && t.toolName === toolName)
+        if (!meta) {
+          return {
+            ok: false,
+            error: 'Tool not found in enabled MCP cache. Run discover_mcp_tools first.',
+          }
+        }
+        if (meta.policyMode === 'disabled') {
+          return { ok: false, error: `Tool "${toolName}" is disabled by user policy.` }
+        }
+
+        const requiresConfirm =
+          meta.hardLockedL3 ||
+          meta.defaultTier === 'L3' ||
+          meta.defaultTier === 'L1' ||
+          meta.policyMode === 'prepare'
+
+        if (
+          requiresConfirm &&
+          !(meta.defaultTier === 'L0' && meta.policyMode === 'auto_with_undo')
+        ) {
+          const isL3 = meta.hardLockedL3 || meta.defaultTier === 'L3'
+          const actionClass = isL3
+            ? `mcp_l3:${meta.serverSlug}:${meta.toolName}`.slice(0, 118)
+            : 'mcp_l1_action'
+          const action = await createPreparedAction(pool, {
+            ownerId,
+            actionClass,
+            tier: isL3 ? 'L3' : 'L1',
+            riskLevel: isL3 ? 'high' : 'medium',
+            title: `${meta.serverName}: ${meta.toolName}`,
+            summary: reason,
+            whyNow: isL3
+              ? 'Công cụ MCP tác động bên ngoài / rủi ro cao — khóa cứng L3.'
+              : 'Công cụ MCP thay đổi trạng thái — chờ bạn duyệt (L1).',
+            sourceLabel: 'MCP',
+            targetRoute: '/ket-noi',
+            forwardPayload: {
+              domain: meta.serverSlug === 'papa-os-companion' ? 'os' : 'mcp',
+              serverId,
+              serverName: meta.serverName,
+              toolName,
+              arguments: args,
+            },
+          })
+          emitWidget({
+            id: `mcp-confirm-${action.id.slice(0, 8)}`,
+            type: 'generic.action_confirm',
+            domain: meta.serverSlug === 'papa-os-companion' ? 'os' : 'mcp',
+            source: 'live',
+            sourceDetail: meta.serverName,
+            version: 1,
+            title: `Xác nhận ${meta.toolName}`,
+            data: {
+              actionId: action.id,
+              serviceName: meta.serverName,
+              toolName: meta.toolName,
+              tier: isL3 ? 'L3' : 'L1',
+              riskReason: isL3
+                ? 'Hành động này được khóa cứng mức L3 và chỉ chạy khi bạn xác nhận trực tiếp.'
+                : 'Hành động này thay đổi dữ liệu và cần bạn duyệt trước khi chạy.',
+              previewFields: summarizeArgsPreview(args),
+              argumentsJson: JSON.stringify(args, null, 2).slice(0, 3800),
+            },
+            hitlActions: [],
+          })
+          return {
+            ok: true,
+            status: isL3 ? 'pending_l3_confirmation' : 'pending_l1_confirmation',
+            actionId: action.id,
+          }
+        }
+
+        const result = await executeMcpTool(pool, ownerId, serverId, toolName, args, signal)
+        return { ok: !result.isError, server: meta.serverName, toolName, result: result.content }
+      },
+    }),
+
+    render_widget: tool({
+      description:
+        'Render a structured PA1 card in the chat stream using generic.kv_card, generic.table, generic.checklist, generic.timeline, or generic.media_card.',
+      inputSchema: z.object({
+        widget: z.record(z.unknown()),
+      }),
+      execute: async ({ widget }) => {
+        const parsed = GenerativeWidgetSchema.safeParse({
+          ...widget,
+          id: typeof widget.id === 'string' ? widget.id : `gen-${randomUUID().slice(0, 8)}`,
+          version: typeof widget.version === 'number' ? widget.version : 1,
+          hitlActions: Array.isArray(widget.hitlActions) ? widget.hitlActions : [],
+        })
+        if (!parsed.success) {
+          return {
+            ok: false,
+            error: parsed.error.issues
+              .slice(0, 3)
+              .map((i) => i.message)
+              .join('; '),
+          }
+        }
+        emitWidget(parsed.data)
+        return { ok: true, widgetId: parsed.data.id, type: parsed.data.type }
+      },
+    }),
+  }
+}

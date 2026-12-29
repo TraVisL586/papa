@@ -4,41 +4,40 @@ import type { ProactiveBriefing } from '../../shared/proactive/types'
 import { Icon } from '../../shared/ui/Icon'
 import { LivingBriefing } from './LivingBriefing'
 
-export type CanvasTab = 'shopping' | 'finance' | 'calendar' | 'workshop' | 'ops'
+export type CanvasTab = 'calendar' | 'study' | 'expenses' | 'hub' | 'ops'
 
-const FinanceStudio = lazy(() =>
-  import('../wallet/FinanceStudio').then((mod) => ({ default: mod.FinanceStudio })),
-)
 const Calendar = lazy(() =>
   import('../appointments/Calendar').then((mod) => ({ default: mod.Calendar })),
 )
-const WorkshopListPage = lazy(() =>
-  import('../workshop/WorkshopPage').then((mod) => ({ default: mod.WorkshopListPage })),
+const StudyCanvas = lazy(() =>
+  import('../study/StudyCanvas').then((mod) => ({ default: mod.StudyCanvas })),
 )
+const ExpensesCanvas = lazy(() =>
+  import('../expenses/ExpensesCanvas').then((mod) => ({ default: mod.ExpensesCanvas })),
+)
+const HubCanvas = lazy(() => import('../hub/HubCanvas').then((mod) => ({ default: mod.HubCanvas })))
 const OpsPage = lazy(() => import('../ops/OpsPage').then((mod) => ({ default: mod.OpsPage })))
 
 const CANVAS_TABS: {
   id: CanvasTab
   label: string
-  icon: 'bag' | 'wallet' | 'calendar' | 'ticket' | 'clock'
+  icon: 'calendar' | 'inbox' | 'wallet' | 'settings' | 'clock'
 }[] = [
-  { id: 'shopping', label: 'Giỏ & Chi tiêu', icon: 'bag' },
-  { id: 'finance', label: 'Ví & Dòng tiền', icon: 'wallet' },
   { id: 'calendar', label: 'Lịch hôm nay', icon: 'calendar' },
-  { id: 'workshop', label: 'Sự kiện', icon: 'ticket' },
-  { id: 'ops', label: 'Tự chủ & Hoàn tác', icon: 'clock' },
+  { id: 'study', label: 'Học tập (.ics)', icon: 'inbox' },
+  { id: 'expenses', label: 'Chi tiêu', icon: 'wallet' },
+  { id: 'hub', label: 'BYOK & MCP', icon: 'settings' },
+  { id: 'ops', label: 'Tự chủ & Watchers', icon: 'clock' },
 ]
 
 export function DuetWorkspace({
   chatNode,
-  shoppingCanvasNode,
   account,
   activeCanvas,
   onSelectCanvas,
   onBriefingChange,
 }: {
   chatNode: ReactNode
-  shoppingCanvasNode: ReactNode
   account?: Account | null
   activeCanvas: CanvasTab
   onSelectCanvas: (tab: CanvasTab) => void
@@ -92,7 +91,10 @@ export function DuetWorkspace({
               flexDirection: 'column',
             }}
           >
-            <LivingBriefing onBriefingChange={onBriefingChange} onSelectCanvas={switchCanvas} />
+            <LivingBriefing
+              onBriefingChange={onBriefingChange}
+              onSelectCanvas={switchCanvas as never}
+            />
             <div
               style={{
                 flex: '1 0 auto',
@@ -131,10 +133,10 @@ export function DuetWorkspace({
                 </p>
               }
             >
-              {activeCanvas === 'shopping' && shoppingCanvasNode}
-              {activeCanvas === 'finance' && <FinanceStudio />}
               {activeCanvas === 'calendar' && <Calendar account={account} />}
-              {activeCanvas === 'workshop' && <WorkshopListPage />}
+              {activeCanvas === 'study' && <StudyCanvas />}
+              {activeCanvas === 'expenses' && <ExpensesCanvas />}
+              {activeCanvas === 'hub' && <HubCanvas />}
               {activeCanvas === 'ops' && <OpsPage />}
             </Suspense>
           </div>

@@ -63,16 +63,11 @@ const publicApi = new Set([
   '/api/auth/google/callback',
   '/api/auth/deletion/status',
   '/api/health',
-  '/api/payments/stripe/webhook',
   '/api/appointments/calendar/changes',
   '/api/demo/status',
   '/api/demo/login',
 ])
-const providerCallbacks = new Set([
-  '/api/payments/stripe/webhook',
-  '/api/appointments/calendar/changes',
-  '/api/workshop/webhooks/pretix',
-])
+const providerCallbacks = new Set(['/api/appointments/calendar/changes'])
 const policyExempt = new Set(['/api/auth/policy', '/api/auth/data/export', '/api/auth/data/delete'])
 const calendarCallbackPath = '/api/appointments/calendar/callback'
 const registerInput = z

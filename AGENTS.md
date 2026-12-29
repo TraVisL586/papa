@@ -13,7 +13,7 @@ Concise working contract for human contributors and AI coding agents operating i
 ## Non-Negotiable Engineering Guardrails
 
 1. **L3 Hard-Locked HITL Safety**
-   - `stripe_checkout`, `pretix_submit`, `calendar_external_write`, `external_call_or_message`, and `account_delete` must **never** auto-execute or be promoted to L2 (`auto_with_undo`).
+   - `stripe_checkout`, `pretix_submit`, `calendar_external_write`, `external_call_or_message`, `account_delete`, `mcp_l3_tool_call`, `os_external_action`, and any `mcp_l3:*` tool class must **never** auto-execute or be promoted to L2 (`auto_with_undo`).
    - All mutating endpoints validate input with Zod, enforce ownership + optimistic version checks (`409` on stale state), and preserve `Idempotency-Key` safety.
 
 2. **Transactional Outbox & Real-Time Bus**

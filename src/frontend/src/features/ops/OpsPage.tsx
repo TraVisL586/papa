@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { post } from '../../shared/http'
+import { WatchersPanel } from './WatchersPanel'
 
 const kindLabel = {
   'shopping-stock': 'Kiểm tồn Abby',
@@ -333,6 +334,7 @@ export function OpsPage() {
       <a className="case-back" href="/hop-thu">
         ← Về Hộp thư
       </a>
+      <WatchersPanel />
       <header className="ops-heading">
         <div>
           <h1>Hoạt động nền</h1>

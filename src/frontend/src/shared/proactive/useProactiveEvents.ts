@@ -43,17 +43,14 @@ export function useProactiveEvents(enabled: boolean): ProactiveConnectionState {
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       window.dispatchEvent(new Event('papa:attention-refresh'))
       window.dispatchEvent(new Event('papa-attention-refresh'))
-      if (evt.domain === 'shopping') {
-        window.dispatchEvent(new Event('papa:cart-refresh'))
+      if (evt.domain === 'study') {
+        window.dispatchEvent(new Event('papa:study-refresh'))
       }
       if (evt.domain === 'finance') {
-        window.dispatchEvent(new Event('papa:wallet-refresh'))
+        window.dispatchEvent(new Event('papa:expenses-refresh'))
       }
       if (evt.domain === 'personal') {
         window.dispatchEvent(new Event('papa:calendar-refresh'))
-      }
-      if (evt.domain === 'workshop') {
-        window.dispatchEvent(new Event('papa:workshop-refresh'))
       }
       if (evt.type === 'action' && evt.payload?.tier === 'L2' && evt.payload?.canUndo === true) {
         const actionId =
