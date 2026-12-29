@@ -970,9 +970,7 @@
   .harness-row-compact,
   .harness-new-chat,
   .harness-tab,
-  .harness-model-chip,
-  .papa-budget-form input,
-  .papa-budget-form select {
+  .harness-model-chip {
     min-height: 44px;
   }
   .harness-topbar .ambient-trigger {
@@ -1111,4 +1109,11 @@
 
 .papa-kpi-grid-2x2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .papa-budget-form input,
+  .papa-budget-form select {
+    min-height: 44px;
+  }
 }

@@ -1339,10 +1339,10 @@ async function runScenario({ scenario, mode, model, timeoutMs, spacingMs, allowP
     turnLatenciesMs: turnLatencies,
     metrics,
     memoryCountEnd: state.memories.size,
-    summaryEnd: [...state.summaries.values()]
-      .map((s) => s.summary)
-      .join(' | ')
-      .slice(0, 300),
+    summaryEnd: redactSecret([...state.summaries.values()].map((s) => s.summary).join(' | ')).slice(
+      0,
+      300,
+    ),
     finalAnswerPreview: redactSecret(answers.at(-1) ?? '').slice(0, 260),
   }
 }

@@ -22,7 +22,7 @@ import { listUpcomingDeadlines } from '../../study/service.ts'
 import { runWatcherById } from '../../proactive/watchers.ts'
 
 const MEMORY_SECRET_PATTERN =
-  /(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AIza[0-9A-Za-z_-]{10,}|bearer\s+\S{8,}|\b(?:otp|m[ãa]\s*x[áa]c\s*(?:minh|nh[ậa]n)|password|m[ậa]t\s*kh[ẩa]u|cccd|cmnd|private\s*key|s[ốo]\s*t[àa]i\s*kho[ảa]n|stk)\b)/i
+  /(?:(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AIza[0-9A-Za-z_-]{10,})|\b(?:bearer\s+\S{8,}|(?:otp|m[ãa]\s*x[áa]c\s*(?:minh|nh[ậa]n)|password|m[ậa]t\s*kh[ẩa]u|cccd|cmnd|private\s*key|s[ốo]\s*t[àa]i\s*kho[ảa]n|stk)\b))/i
 
 export type CoreToolsContext = {
   pool: Pool | null

@@ -289,7 +289,11 @@ export async function recordLlmUsageTokens(
     typeof input.completionTokens === 'number' && Number.isFinite(input.completionTokens)
       ? Math.max(0, Math.floor(input.completionTokens))
       : 0
-  if (inTok === 0 && outTok === 0 && !input.estimatedCostUsd) return
+  const hasExplicitCost =
+    typeof input.estimatedCostUsd === 'number' &&
+    Number.isFinite(input.estimatedCostUsd) &&
+    input.estimatedCostUsd > 0
+  if (inTok === 0 && outTok === 0 && !hasExplicitCost) return
   const usageDate = getUtcDateString(input.now ?? new Date())
   const costUsd =
     typeof input.estimatedCostUsd === 'number' && Number.isFinite(input.estimatedCostUsd)

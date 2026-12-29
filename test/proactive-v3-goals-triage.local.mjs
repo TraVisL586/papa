@@ -1261,13 +1261,16 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   await pool.query('DELETE FROM app_account_policy_events WHERE account_id = $1::uuid', [memOwner])
   await pool.query('DELETE FROM app_accounts WHERE id = $1::uuid', [memOwner])
 
-  // 13. v3.6 buildCompactionInput preserves unified turn summaries while redacting PII & bare tokens
+  // 13. v3.6 buildCompactionInput preserves ordinary hyphenated words & redacts PII + bare tokens
   const fakeBareKey = ['sk', 'or', 'v1', 'bareunitfixture123456'].join('-')
   const fakeGhp = ['ghp', 'unitfixture1234567890'].join('_')
+  const fakeGhpPat = ['github_pat', 'unitfixture1234567890'].join('_')
+  const fakeAiza = ['AIza', 'UnitFixture1234567890'].join('')
+  const fakeBearer = `Bearer ${'tokunitfixture123456'}`
   const compactedInput = buildCompactionInput([
     {
       id: 't1',
-      message: `Họp demo phòng E4.2, gửi mail minh@uit.edu.vn, mật khẩu: secret123, ${fakeBareKey}, ${fakeGhp}`,
+      message: `task-management risk-assessment phòng E4.2, gửi mail minh@uit.edu.vn, mật khẩu: secret123, ${fakeBareKey}, ${fakeGhp}, ${fakeGhpPat}, ${fakeAiza}, ${fakeBearer}`,
       response: {
         route: 'unified',
         answer: 'Đã ghi nhận phòng E4.2. Liên hệ 0912345678 khi tới cổng.',
@@ -1275,11 +1278,16 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
     },
   ])
   assert.equal(compactedInput.length, 1)
+  assert.ok(compactedInput[0].user.includes('task-management'))
+  assert.ok(compactedInput[0].user.includes('risk-assessment'))
   assert.ok(compactedInput[0].user.includes('E4.2'))
   assert.ok(!compactedInput[0].user.includes('minh@uit.edu.vn'))
   assert.ok(!compactedInput[0].user.includes('secret123'))
   assert.ok(!compactedInput[0].user.includes(fakeBareKey))
   assert.ok(!compactedInput[0].user.includes(fakeGhp))
+  assert.ok(!compactedInput[0].user.includes(fakeGhpPat))
+  assert.ok(!compactedInput[0].user.includes(fakeAiza))
+  assert.ok(!compactedInput[0].user.includes('tokunitfixture123456'))
   assert.ok(compactedInput[0].assistantSummary.includes('E4.2'))
   assert.ok(!compactedInput[0].assistantSummary.includes('0912345678'))
 
