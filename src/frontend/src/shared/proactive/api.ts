@@ -3,6 +3,7 @@ import type {
   ActionSnoozeRequest,
   AutonomyMode,
   AutonomyPolicy,
+  ChatConversationSummary,
   CreateOutboundChannel,
   CreateStandingGoal,
   DemoScenarioId,
@@ -10,6 +11,7 @@ import type {
   OutboundChannel,
   ProactiveBriefing,
   QuietHours,
+  RpdBudgetStatus,
   SilentLogEntry,
   StandingGoal,
   UpdateOutboundChannel,
@@ -283,4 +285,26 @@ export async function testOutboundChannel(id: string): Promise<{
     method: 'POST',
     body: JSON.stringify({}),
   })
+}
+
+/* ---------- RPD Budget & Conversations (v3.5) ---------- */
+export async function fetchRpdBudget(): Promise<RpdBudgetStatus | null> {
+  try {
+    return await jsonRequest<RpdBudgetStatus>('/api/proactive/rpd-budget')
+  } catch (error) {
+    const status = (error as { status?: number }).status
+    if (status === 401 || status === 404) return null
+    return null
+  }
+}
+
+export async function fetchChatConversations(): Promise<ChatConversationSummary[]> {
+  try {
+    const data = await jsonRequest<{ conversations?: ChatConversationSummary[] }>(
+      '/api/chat/conversations',
+    )
+    return Array.isArray(data.conversations) ? data.conversations : []
+  } catch {
+    return []
+  }
 }

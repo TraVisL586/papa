@@ -146,7 +146,7 @@ export function CalendarWeek({
                     </small>
                     {event.status !== 'cancelled' && event.preparation?.joinUrl && (
                       <a href={event.preparation.joinUrl} target="_blank" rel="noreferrer">
-                        Vào phòng họp ↗
+                        Vào phòng họp
                       </a>
                     )}
                   </div>

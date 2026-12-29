@@ -9,6 +9,7 @@ import { redactSecrets } from '../byok/crypto.ts'
 import { ByokError, resolveModelForOwner } from '../byok/providers.ts'
 import { modelFromEnvironment } from './harness/ai-provider.ts'
 import { listGoals } from '../proactive/goals.ts'
+import { recordLlmRpdUsage } from '../proactive/rpd-budget.ts'
 import {
   createConversationRepository,
   defaultConversationId,
@@ -76,7 +77,17 @@ export function registerUnifiedHomeChat(
     reply.header('Cache-Control', 'no-store')
     const ownerId = resolveOwnerId(request, reply)
     const items = await conversations.summaries(pool, ownerId)
-    return { conversations: items }
+    return {
+      conversations: items.map((item) => ({
+        conversationId: item.id,
+        id: item.id,
+        title: item.title,
+        ...(item.lastMessage ? { lastMessage: item.lastMessage } : {}),
+        turnCount: item.turnCount,
+        updatedAt:
+          item.updatedAt instanceof Date ? item.updatedAt.toISOString() : String(item.updatedAt),
+      })),
+    }
   })
 
   app.get('/api/chat/conversations/:id', async (request, reply) => {
@@ -255,12 +266,28 @@ export function registerUnifiedHomeChat(
 
     try {
       answer = await runWithModel(resolved.model)
+      if (pool) {
+        await recordLlmRpdUsage(pool, {
+          ownerId,
+          provider: usedProvider,
+          modelId: usedModel,
+          purpose: 'chat',
+        }).catch(() => {})
+      }
     } catch (primaryErr) {
       if (resolved.fallback && !abortController.signal.aborted) {
         try {
           usedProvider = resolved.fallback.provider
           usedModel = resolved.fallback.modelId
           answer = await runWithModel(resolved.fallback.model)
+          if (pool) {
+            await recordLlmRpdUsage(pool, {
+              ownerId,
+              provider: usedProvider,
+              modelId: usedModel,
+              purpose: 'chat',
+            }).catch(() => {})
+          }
         } catch (fallbackErr) {
           const msg = redactSecrets(
             fallbackErr instanceof Error ? fallbackErr.message : 'Model error',

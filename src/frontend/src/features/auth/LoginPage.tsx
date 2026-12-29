@@ -268,7 +268,7 @@ export function LoginPage({
               <code>demo@papa.local</code>.
             </p>
             <button type="button" disabled={anyBusy} onClick={() => void enterDemo()}>
-              {demoBusy ? 'Đang mở Sandbox Demo…' : 'Vào Interactive Demo →'}
+              {demoBusy ? 'Đang mở Sandbox Demo…' : 'Vào Interactive Demo'}
             </button>
           </div>
         )}

@@ -331,20 +331,7 @@ body {
 
 .papa-ambient-dot[data-state='urgent'] {
   background: var(--danger);
-  box-shadow: 0 0 0 3px var(--danger-soft);
-  animation: papa-pulse 2s ease-in-out infinite;
-}
-
-@keyframes papa-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(1.18);
-    opacity: 0.78;
-  }
+  box-shadow: 0 0 0 2px var(--danger-soft);
 }
 
 /* Reduced Motion Safety */

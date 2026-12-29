@@ -42,7 +42,7 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
   const [bills, setBills] = useState<RecurringBill[]>([])
   const [amount, setAmount] = useState('')
   const [kind, setKind] = useState<'expense' | 'income'>('expense')
-  const [category, setCategory] = useState('food')
+  const [category, setCategory] = useState('Ăn uống')
   const [note, setNote] = useState('')
   const [budgetInput, setBudgetInput] = useState('')
   const [billLabel, setBillLabel] = useState('')
@@ -248,7 +248,11 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
               </strong>
             </div>
             <div className="papa-progress-track">
-              <div className="papa-progress-fill" data-tone={tone} style={{ width: `${pct}%` }} />
+              <div
+                className="papa-progress-fill"
+                data-tone={tone}
+                style={{ transform: `scaleX(${pct / 100})` }}
+              />
             </div>
           </div>
         )}

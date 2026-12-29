@@ -7,7 +7,13 @@ import type { Notice } from './InboxPage'
 import { chime, freshNotices, setSound, soundEnabled } from './notice-delivery'
 import './inbox.css'
 
-export function LiveNotifications({ path }: { path: string }) {
+export function LiveNotifications({
+  path,
+  hideTrigger = false,
+}: {
+  path: string
+  hideTrigger?: boolean
+}) {
   const seen = useRef<Set<string> | undefined>(undefined)
   const [notice, setNotice] = useState<Notice>()
   const [count, setCount] = useState(0)
@@ -119,24 +125,26 @@ export function LiveNotifications({ path }: { path: string }) {
 
   return (
     <>
-      <AppLink
-        className="nav-icon-link nav-inbox-link"
-        to="/hop-thu"
-        aria-label={count > 0 ? `Thông báo (${count} mới)` : 'Thông báo'}
-        title={count > 0 ? `Thông báo (${count} mới)` : 'Thông báo'}
-        data-has-unread={count > 0 ? 'true' : undefined}
-        aria-current={path === '/hop-thu' ? 'page' : undefined}
-        onClick={() => setCount(0)}
-      >
-        <span key={pulse} className={pulse > 0 ? 'nav-inbox-icon is-ringing' : 'nav-inbox-icon'}>
-          <Icon name="bell" />
-        </span>
-        {count > 0 && (
-          <span key={`badge-${count}`} className="notice-count" aria-label={count + ' tin mới'}>
-            {count > 9 ? '9+' : count}
+      {!hideTrigger && (
+        <AppLink
+          className="nav-icon-link nav-inbox-link"
+          to="/hop-thu"
+          aria-label={count > 0 ? `Thông báo (${count} mới)` : 'Thông báo'}
+          title={count > 0 ? `Thông báo (${count} mới)` : 'Thông báo'}
+          data-has-unread={count > 0 ? 'true' : undefined}
+          aria-current={path === '/hop-thu' ? 'page' : undefined}
+          onClick={() => setCount(0)}
+        >
+          <span key={pulse} className={pulse > 0 ? 'nav-inbox-icon is-ringing' : 'nav-inbox-icon'}>
+            <Icon name="bell" />
           </span>
-        )}
-      </AppLink>
+          {count > 0 && (
+            <span key={`badge-${count}`} className="notice-count" aria-label={count + ' tin mới'}>
+              {count > 9 ? '9+' : count}
+            </span>
+          )}
+        </AppLink>
+      )}
       {notice &&
         path !== '/hop-thu' &&
         createPortal(

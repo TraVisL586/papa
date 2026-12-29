@@ -4,6 +4,7 @@ import { newHomeChatHref } from '../features/home/ChatHome'
 import type { Account } from '../features/auth/account'
 import { setAccountPassword, signOut, startGoogleAuth } from '../features/auth/account'
 import type { SignalSeverity } from '../shared/proactive/types'
+import type { LayoutMode } from '../shared/layout/useLayoutMode'
 import { Icon } from '../shared/ui/Icon'
 import { PapaMark } from '../shared/ui/PapaMark'
 import { usePageRestore } from '../shared/usePageRestore'
@@ -27,6 +28,9 @@ export function AppShell({
   ambientOpen,
   onToggleAmbient,
   onCloseAmbient,
+  layoutMode = 'canvas',
+  onChangeLayoutMode,
+  demoSlot,
 }: {
   path: string
   chat: boolean
@@ -44,6 +48,9 @@ export function AppShell({
   ambientOpen: boolean
   onToggleAmbient: () => void
   onCloseAmbient: () => void
+  layoutMode?: LayoutMode
+  onChangeLayoutMode?: (next: LayoutMode) => void
+  demoSlot?: ReactNode
 }) {
   const googleNoteId = useId()
   const [brandHref] = useState(() => (chat ? newHomeChatHref() : '/'))
@@ -194,7 +201,7 @@ export function AppShell({
 
           <nav className="top-nav-links" aria-label="Điều hướng chính">
             <AppLink className="nav-assistant" to="/" aria-current={inHome ? 'page' : undefined}>
-              <Icon name="sparkles" /> <span>Trang chủ</span>
+              <Icon name="home" /> <span>Trang chủ</span>
             </AppLink>
             <AppLink
               className="nav-pill-link"
@@ -210,6 +217,29 @@ export function AppShell({
             >
               <Icon name="clock" /> <span>Hoạt động</span>
             </AppLink>
+
+            {onChangeLayoutMode && inHome && (
+              <div className="layout-switcher" role="group" aria-label="Chế độ bố cục">
+                {(
+                  [
+                    { id: 'canvas', code: 'A', title: 'A: Chat + Thanh bên + Ngăn công cụ' },
+                    { id: 'stream', code: 'B', title: 'B: Luồng chat thống nhất' },
+                    { id: 'split', code: 'C', title: 'C: Chia đôi 60/40' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={layoutMode === item.id}
+                    title={item.title}
+                    aria-label={item.title}
+                    onClick={() => onChangeLayoutMode(item.id)}
+                  >
+                    {item.code}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <span className="nav-divider" aria-hidden="true" />
 
@@ -238,6 +268,8 @@ export function AppShell({
                 </span>
               </button>
 
+              {demoSlot}
+
               {proactiveReady && (
                 <AmbientSignalButton
                   ambientState={ambientState}
@@ -250,7 +282,7 @@ export function AppShell({
               )}
 
               <div className="nav-utility">
-                <LiveNotifications path={path} />
+                <LiveNotifications path={path} hideTrigger={inHome} />
                 {(account || onOpenOnboarding) && (
                   <details ref={accountMenu} className="nav-menu account-menu">
                     <summary data-active={inAccount ? 'true' : undefined}>Tài khoản</summary>
@@ -468,7 +500,7 @@ export function AppShell({
       <div className="app-workspace">
         <div className="app-main">
           {children}
-          {path === '/' && (
+          {!chat && path === '/' && (
             <footer aria-label="Thông tin về PAPA" className="home-policy-links">
               <a href="/privacy.html">Chính sách quyền riêng tư</a>
               <a href="/terms.html">Điều khoản sử dụng</a>

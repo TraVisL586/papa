@@ -51,6 +51,11 @@ export type EvidenceDigest = {
       bodyPreview: string
       receivedAt: string
     }>
+    recentChatSnippets: Array<{
+      message: string
+      answerSnippet: string
+      createdAt: string
+    }>
     mcpServers: Array<{
       id: string
       slug: string
@@ -108,19 +113,22 @@ export async function buildEvidenceDigest(
     has_expenses: boolean
     has_os_notif: boolean
     has_mcp: boolean
+    has_chat: boolean
   }>(
     `SELECT
        to_regclass('public.appointment_cases') IS NOT NULL AS has_appts,
        to_regclass('public.study_deadlines') IS NOT NULL AS has_study,
        to_regclass('public.expense_entries') IS NOT NULL AS has_expenses,
        to_regclass('public.os_notification_events') IS NOT NULL AS has_os_notif,
-       to_regclass('public.mcp_servers') IS NOT NULL AS has_mcp`,
+       to_regclass('public.mcp_servers') IS NOT NULL AS has_mcp,
+       to_regclass('public.agent_chat_turns') IS NOT NULL AS has_chat`,
   )
 
   const calendarEvents: EvidenceDigest['structured']['calendarEvents'] = []
   const studyDeadlines: EvidenceDigest['structured']['studyDeadlines'] = []
   let expenses: EvidenceDigest['structured']['expenses'] = null
   const osNotifications: EvidenceDigest['structured']['osNotifications'] = []
+  const recentChatSnippets: EvidenceDigest['structured']['recentChatSnippets'] = []
   const mcpServers: EvidenceDigest['structured']['mcpServers'] = []
   const citationsAvailable: BriefingCitation[] = []
   const gapsDetected: string[] = []
@@ -131,10 +139,10 @@ export async function buildEvidenceDigest(
         `SELECT id, event FROM appointment_cases
          WHERE recipient = $1::uuid
          ORDER BY updated_at DESC
-         LIMIT 20`,
+         LIMIT 25`,
         [ownerId],
       )
-      const horizonMs = nowMs + 7 * 24 * 3_600_000
+      const horizonMs = nowMs + 14 * 24 * 3_600_000
       for (const row of rows) {
         const ev = row.event ?? {}
         if (ev.status === 'cancelled') continue
@@ -152,10 +160,10 @@ export async function buildEvidenceDigest(
           status: typeof ev.status === 'string' ? ev.status : 'unknown',
         }
         calendarEvents.push(item)
-        if (calendarEvents.length >= 10) break
+        if (calendarEvents.length >= 16) break
       }
       calendarEvents.sort((a, b) => (a.startAt ?? '').localeCompare(b.startAt ?? ''))
-      for (const ev of calendarEvents.slice(0, 3)) {
+      for (const ev of calendarEvents.slice(0, 4)) {
         citationsAvailable.push({
           label: `Lịch: ${ev.title} (${formatVnTime(ev.startAt)})`,
           source: 'calendar',
@@ -179,9 +187,11 @@ export async function buildEvidenceDigest(
       }>(
         `SELECT id, course_name, title, due_at, source_label
          FROM study_deadlines
-         WHERE owner_id = $1 AND status = 'upcoming' AND due_at >= $2::timestamptz - interval '6 hours'
+         WHERE owner_id = $1 AND status = 'upcoming'
+           AND due_at >= $2::timestamptz - interval '6 hours'
+           AND due_at <= $2::timestamptz + interval '14 days'
          ORDER BY due_at ASC
-         LIMIT 10`,
+         LIMIT 16`,
         [ownerId, now.toISOString()],
       )
       for (const row of rows) {
@@ -195,7 +205,7 @@ export async function buildEvidenceDigest(
           sourceLabel: row.source_label,
         })
       }
-      for (const d of studyDeadlines.slice(0, 3)) {
+      for (const d of studyDeadlines.slice(0, 4)) {
         citationsAvailable.push({
           label: `[${d.courseName}] ${d.title}`,
           source: 'study_ics',
@@ -218,7 +228,7 @@ export async function buildEvidenceDigest(
         budgetLimitVnd: summary.budgetLimitVnd,
         budgetUtilizationPct: summary.budgetUtilizationPct,
         upcomingBillsTotalVnd: summary.upcomingBillsTotalVnd,
-        upcomingBills: summary.upcomingBills.slice(0, 6).map((b) => ({
+        upcomingBills: summary.upcomingBills.slice(0, 10).map((b) => ({
           id: b.id,
           label: b.label,
           amountVnd: b.amountVnd,
@@ -233,7 +243,7 @@ export async function buildEvidenceDigest(
           excerpt: `Đã chi ${formatVnd(summary.expenseVnd)} / ${formatVnd(summary.budgetLimitVnd ?? 0)}`,
         })
       }
-      for (const b of expenses.upcomingBills.slice(0, 2)) {
+      for (const b of expenses.upcomingBills.slice(0, 3)) {
         citationsAvailable.push({
           label: `Hóa đơn: ${b.label} (${formatVnd(b.amountVnd)})`,
           source: 'expenses',
@@ -259,9 +269,9 @@ export async function buildEvidenceDigest(
       }>(
         `SELECT id, app_name, group_label, title, body_preview, received_at
          FROM os_notification_events
-         WHERE owner_id = $1 AND received_at >= $2::timestamptz - interval '48 hours'
+         WHERE owner_id = $1 AND received_at >= $2::timestamptz - interval '72 hours'
          ORDER BY received_at DESC
-         LIMIT 12`,
+         LIMIT 15`,
         [ownerId, now.toISOString()],
       )
       for (const row of rows) {
@@ -274,7 +284,7 @@ export async function buildEvidenceDigest(
           receivedAt: row.received_at.toISOString(),
         })
       }
-      for (const n of osNotifications.slice(0, 3)) {
+      for (const n of osNotifications.slice(0, 4)) {
         citationsAvailable.push({
           label: `${n.appName}: ${n.title}`,
           source: 'os_notifications',
@@ -282,6 +292,32 @@ export async function buildEvidenceDigest(
           excerpt: n.bodyPreview.slice(0, 120) || null,
         })
       }
+    }
+  }
+
+  if (presence?.has_chat) {
+    const { rows } = await db.query<{
+      message: string
+      response: Record<string, unknown> | null
+      created_at: Date
+    }>(
+      `SELECT message, response, created_at
+       FROM agent_chat_turns
+       WHERE recipient = $1
+       ORDER BY created_at DESC
+       LIMIT 4`,
+      [ownerId],
+    )
+    for (const row of rows.reverse()) {
+      const answer =
+        row.response && typeof row.response.answer === 'string'
+          ? row.response.answer.slice(0, 180)
+          : ''
+      recentChatSnippets.push({
+        message: row.message.slice(0, 160),
+        answerSnippet: answer,
+        createdAt: row.created_at.toISOString(),
+      })
     }
   }
 
@@ -317,25 +353,25 @@ export async function buildEvidenceDigest(
   }
 
   const lines: string[] = []
-  lines.push(`# Cross-Source Digest (${now.toISOString().slice(0, 16)}Z)`)
+  lines.push(`# Rich Cross-Source Digest (${now.toISOString().slice(0, 16)}Z)`)
   if (calendarEvents.length > 0) {
-    lines.push('## Calendar (7d)')
+    lines.push('## Calendar (14d)')
     for (const ev of calendarEvents) {
       lines.push(
         `- ${ev.title} | ${formatVnTime(ev.startAt)}${ev.location ? ` @ ${ev.location}` : ''} [${ev.status}]`,
       )
     }
   } else {
-    lines.push('## Calendar (7d): none')
+    lines.push('## Calendar (14d): none')
   }
 
   if (studyDeadlines.length > 0) {
-    lines.push('## Study .ics Deadlines')
+    lines.push('## Study .ics Deadlines (14d)')
     for (const d of studyDeadlines) {
       lines.push(`- [${d.courseName}] ${d.title} | due ${formatVnTime(d.dueAt)} (~${d.hoursLeft}h)`)
     }
   } else {
-    lines.push('## Study .ics Deadlines: none')
+    lines.push('## Study .ics Deadlines (14d): none')
   }
 
   if (expenses) {
@@ -351,12 +387,19 @@ export async function buildEvidenceDigest(
   }
 
   if (osNotifications.length > 0) {
-    lines.push('## OS Notifications (48h, OTP-redacted)')
+    lines.push('## OS Notifications (72h, OTP-redacted, max 15)')
     for (const n of osNotifications) {
       const grp = n.groupLabel ? ` [${n.groupLabel}]` : ''
       lines.push(
-        `- ${n.appName}${grp}: ${n.title} — ${n.bodyPreview.slice(0, 120)} (${formatVnTime(n.receivedAt)})`,
+        `- ${n.appName}${grp}: ${n.title} — ${n.bodyPreview.slice(0, 140)} (${formatVnTime(n.receivedAt)})`,
       )
+    }
+  }
+
+  if (recentChatSnippets.length > 0) {
+    lines.push('## Recent Chat Turns (last 4)')
+    for (const turn of recentChatSnippets) {
+      lines.push(`- User: ${turn.message} | Assistant: ${turn.answerSnippet.replace(/\s+/g, ' ')}`)
     }
   }
 
@@ -398,6 +441,10 @@ export async function buildEvidenceDigest(
       title: n.title,
       bodyPreview: n.bodyPreview,
     })),
+    recentChatSnippets: recentChatSnippets.map((c) => ({
+      message: c.message,
+      createdAt: c.createdAt.slice(0, 13),
+    })),
     mcpServers: mcpServers.map((s) => ({ slug: s.slug, toolCount: s.toolCount })),
   }
 
@@ -426,6 +473,7 @@ export async function buildEvidenceDigest(
       studyDeadlines,
       expenses,
       osNotifications,
+      recentChatSnippets,
       mcpServers,
     },
   }

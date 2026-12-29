@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { LayoutMode } from '../shared/layout/useLayoutMode'
 import type { DemoScenarioId } from '../shared/proactive/types'
 import { Icon } from '../shared/ui/Icon'
 import { navigate } from './router'
@@ -19,6 +20,8 @@ export function CommandBar({
   onClose,
   demoMode,
   proactiveReady = false,
+  layoutMode = 'canvas',
+  onChangeLayoutMode,
   onToggleTheme,
   onRunDemoScenario,
   onOpenAmbient,
@@ -28,6 +31,8 @@ export function CommandBar({
   onClose: () => void
   demoMode?: boolean
   proactiveReady?: boolean
+  layoutMode?: LayoutMode
+  onChangeLayoutMode?: (mode: LayoutMode) => void
   onToggleTheme: () => void
   onRunDemoScenario?: (id: DemoScenarioId) => void
   onOpenAmbient: () => void
@@ -121,6 +126,40 @@ export function CommandBar({
         hint: 'Atelier Ivory / Obsidian',
         run: () => onToggleTheme(),
       },
+      ...(onChangeLayoutMode
+        ? [
+            {
+              id: 'layout-canvas',
+              group: 'Bố cục Trang chủ',
+              label: `Layout A: Hero Chat + Ngăn công cụ${layoutMode === 'canvas' ? ' (đang dùng)' : ''}`,
+              hint: 'canvas',
+              run: () => {
+                onChangeLayoutMode('canvas')
+                navigate('/')
+              },
+            },
+            {
+              id: 'layout-stream',
+              group: 'Bố cục Trang chủ',
+              label: `Layout B: Luồng thống nhất kiểu Dot${layoutMode === 'stream' ? ' (đang dùng)' : ''}`,
+              hint: 'stream',
+              run: () => {
+                onChangeLayoutMode('stream')
+                navigate('/')
+              },
+            },
+            {
+              id: 'layout-split',
+              group: 'Bố cục Trang chủ',
+              label: `Layout C: Chat-First 60/40${layoutMode === 'split' ? ' (đang dùng)' : ''}`,
+              hint: 'split',
+              run: () => {
+                onChangeLayoutMode('split')
+                navigate('/')
+              },
+            },
+          ]
+        : []),
     ]
     if (onSelectCanvas) {
       items.push(
@@ -204,7 +243,16 @@ export function CommandBar({
       )
     }
     return items
-  }, [demoMode, proactiveReady, onOpenAmbient, onRunDemoScenario, onSelectCanvas, onToggleTheme])
+  }, [
+    demoMode,
+    layoutMode,
+    onChangeLayoutMode,
+    proactiveReady,
+    onOpenAmbient,
+    onRunDemoScenario,
+    onSelectCanvas,
+    onToggleTheme,
+  ])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -240,15 +288,22 @@ export function CommandBar({
   }
 
   return (
-    <div
+    <dialog
+      open
       className="cmd-backdrop"
-      role="dialog"
       aria-modal="true"
       aria-label="Thanh lệnh nhanh PAPA"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
+      onCancel={(e) => {
+        e.preventDefault()
+        onClose()
       }}
     >
+      <button
+        type="button"
+        className="papa-dialog-scrim"
+        aria-label="Đóng thanh lệnh nhanh"
+        onClick={onClose}
+      />
       <div className="cmd-dialog">
         <div className="cmd-input-row">
           <Icon name="search" />
@@ -313,6 +368,6 @@ export function CommandBar({
           <span className="font-mono">PAPA Command</span>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

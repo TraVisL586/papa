@@ -86,6 +86,16 @@ export {
 
 export { redactSensitiveNotificationText, ingestOsNotifications } from './os-notifications.ts'
 
+export {
+  readRpdBudgetConfig,
+  getUtcDateString,
+  getNextUtcMidnightIso,
+  recordLlmRpdUsage,
+  getOwnerRpdBudgetStatus,
+  canConsumeBackgroundRpd,
+  type LlmRpdPurpose,
+} from './rpd-budget.ts'
+
 export { registerProactiveSse, type RegisterProactiveSseOptions } from './sse.ts'
 export { registerProactiveModule, type RegisterProactiveOptions } from './routes.ts'
 export { registerWatchersModule, runWatcherById, WATCHER_POLL_QUEUE } from './watchers.ts'

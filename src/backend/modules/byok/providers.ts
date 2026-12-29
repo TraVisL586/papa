@@ -85,9 +85,9 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogEntry[] = [
       'openai/gpt-4.1-mini',
       'deepseek/deepseek-chat-v3-0324',
     ],
-    fastModel: 'nvidia/nemotron-3.5-lightning:free',
+    fastModel: 'nvidia/nemotron-3.5-super-vl:free',
     notes:
-      'Một key truy cập nhiều model; đã benchmark sẵn 2 model :free ổn định (nemotron-3.5-super-vl / lightning).',
+      'Một key truy cập nhiều model; đã benchmark 40 ca Train/Held-Out với nemotron-3.5-super-vl:free (1,000 RPD miễn phí).',
   },
   {
     id: 'ollama',
@@ -383,7 +383,11 @@ export type BuildModelInput = {
   baseUrl?: string | null
 }
 
-export function createOpenRouterFreeNoReasoningFetch(baseFetch: typeof fetch): typeof fetch {
+export function createOpenRouterFreeNoReasoningFetch(
+  baseFetch: typeof fetch,
+  opts: { reasoningEnabled?: boolean } = {},
+): typeof fetch {
+  const reasoningEnabled = opts.reasoningEnabled === true
   return async (input, init) => {
     if (
       init &&
@@ -393,7 +397,7 @@ export function createOpenRouterFreeNoReasoningFetch(baseFetch: typeof fetch): t
       try {
         const parsed = JSON.parse(init.body) as Record<string, unknown>
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          parsed.reasoning = { enabled: false }
+          parsed.reasoning = { enabled: reasoningEnabled }
           return baseFetch(input, { ...init, body: JSON.stringify(parsed) })
         }
       } catch {
@@ -404,7 +408,10 @@ export function createOpenRouterFreeNoReasoningFetch(baseFetch: typeof fetch): t
   }
 }
 
-export function buildLanguageModel(input: BuildModelInput): LanguageModel {
+export function buildLanguageModel(
+  input: BuildModelInput,
+  opts: { reasoningEnabled?: boolean } = {},
+): LanguageModel {
   const model = input.model.trim()
   if (!model) throw new ByokError(400, 'missing-model', 'Model ID is required')
 
@@ -435,7 +442,7 @@ export function buildLanguageModel(input: BuildModelInput): LanguageModel {
       ? validateSafeEndpointUrl(input.baseUrl, { allowLoopback: false })
       : 'https://openrouter.ai/api/v1'
     const openRouterFetch = model.endsWith(':free')
-      ? createOpenRouterFreeNoReasoningFetch(fetch)
+      ? createOpenRouterFreeNoReasoningFetch(fetch, { reasoningEnabled: opts.reasoningEnabled })
       : undefined
     return createOpenAI({
       baseURL,
@@ -498,6 +505,7 @@ export async function resolveModelForOwner(
   ownerId: string,
   opts: {
     capability?: 'chat' | 'fast'
+    reasoningEnabled?: boolean
     env?: NodeJS.ProcessEnv
     fallbackModelFromEnv?: () => LanguageModel
   } = {},
@@ -534,12 +542,15 @@ export async function resolveModelForOwner(
           capability === 'fast' && candidate.fast_model
             ? candidate.fast_model
             : candidate.default_model
-        const model = buildLanguageModel({
-          provider: candidate.provider,
-          model: modelId,
-          apiKey,
-          baseUrl: candidate.base_url,
-        })
+        const model = buildLanguageModel(
+          {
+            provider: candidate.provider,
+            model: modelId,
+            apiKey,
+            baseUrl: candidate.base_url,
+          },
+          { reasoningEnabled: opts.reasoningEnabled },
+        )
         resolvedPrimary = { row: candidate, model, modelId }
         break
       } catch {
@@ -567,12 +578,15 @@ export async function resolveModelForOwner(
               ? fallbackRow.fast_model
               : fallbackRow.default_model
           fallback = {
-            model: buildLanguageModel({
-              provider: fallbackRow.provider,
-              model: fbModelId,
-              apiKey: fbKey,
-              baseUrl: fallbackRow.base_url,
-            }),
+            model: buildLanguageModel(
+              {
+                provider: fallbackRow.provider,
+                model: fbModelId,
+                apiKey: fbKey,
+                baseUrl: fallbackRow.base_url,
+              },
+              { reasoningEnabled: opts.reasoningEnabled },
+            ),
             provider: fallbackRow.provider,
             modelId: fbModelId,
           }

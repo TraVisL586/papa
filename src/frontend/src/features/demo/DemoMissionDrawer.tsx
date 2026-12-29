@@ -59,8 +59,10 @@ const MISSIONS: DemoMission[] = [
 
 export default function DemoMissionDrawer({
   onSelectCanvas,
+  inline = false,
 }: {
   onSelectCanvas?: (tab: V3CanvasTab) => void
+  inline?: boolean
 }) {
   const { pushToast } = useUndoToast()
   const confirm = useConfirmDialog()
@@ -133,20 +135,23 @@ export default function DemoMissionDrawer({
   }
 
   return (
-    <>
+    <div className={inline ? 'demo-inline-wrap' : undefined}>
       <button
         type="button"
-        className="demo-fab"
+        className={inline ? 'demo-header-btn' : 'demo-fab'}
         aria-expanded={open}
         data-demo-launcher="true"
         onClick={() => setOpen((prev) => !prev)}
       >
-        <Icon name="sparkles" />
-        <span>Demo Missions</span>
+        <Icon name="bolt" />
+        <span>Demo</span>
       </button>
 
       {open && (
-        <aside className="demo-drawer" aria-label="Interactive Demo Missions">
+        <aside
+          className={inline ? 'demo-drawer demo-drawer-top' : 'demo-drawer'}
+          aria-label="Interactive Demo Missions"
+        >
           <div className="demo-drawer-head">
             <div>
               <h2>Interactive Demo · PAPA v3</h2>
@@ -206,6 +211,6 @@ export default function DemoMissionDrawer({
           </div>
         </aside>
       )}
-    </>
+    </div>
   )
 }

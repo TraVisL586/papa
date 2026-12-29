@@ -612,10 +612,10 @@ export function AgentActions({
             <div className="agent-appointment-links">
               {action.joinUrl && (
                 <a href={action.joinUrl} target="_blank" rel="noreferrer">
-                  Vào phòng họp ↗
+                  Vào phòng họp
                 </a>
               )}
-              {action.openPath && <a href={action.openPath}>Mở chi tiết →</a>}
+              {action.openPath && <a href={action.openPath}>Mở chi tiết</a>}
             </div>
           )}
         </details>,

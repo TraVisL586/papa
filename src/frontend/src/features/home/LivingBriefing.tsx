@@ -14,6 +14,8 @@ import type { BriefingItem, MicroAction, ProactiveBriefing } from '../../shared/
 import { useUndoToast } from '../../shared/proactive/UndoToast'
 import { GoalsBar } from './GoalsBar'
 
+export type BriefingMode = 'whisper' | 'inline-stream' | 'compact-bar' | 'drawer'
+
 const TIER_LABEL: Record<BriefingItem['tier'], string> = {
   L0: 'L0 Quan sát',
   L1: 'L1 Soạn sẵn',
@@ -33,11 +35,15 @@ function safeExternalUrl(url: string | null | undefined): string | null {
 }
 
 export function LivingBriefing({
+  mode = 'drawer',
   onBriefingChange,
   onSelectCanvas,
+  onOpenDrawer,
 }: {
+  mode?: BriefingMode
   onBriefingChange?: (briefing: ProactiveBriefing | null) => void
   onSelectCanvas?: (tab: 'calendar' | 'study' | 'expenses' | 'hub' | 'ops') => void
+  onOpenDrawer?: () => void
 }) {
   const { pushToast } = useUndoToast()
   const confirm = useConfirmDialog()
@@ -45,6 +51,7 @@ export function LivingBriefing({
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
+  const [expanded, setExpanded] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -127,7 +134,7 @@ export function LivingBriefing({
     }
   }
 
-  async function handleSnooze(item: BriefingItem, minutes = 180) {
+  async function handleSnooze(item: BriefingItem, minutes = 120) {
     setBusyId(item.id)
     try {
       const result = await snoozeAction(item.id, { minutes, reason: 'user_snoozed' })
@@ -180,7 +187,7 @@ export function LivingBriefing({
     if (action.kind === 'approve') {
       await handleApprove(item)
     } else if (action.kind === 'snooze') {
-      const minutes = typeof action.payload?.minutes === 'number' ? action.payload.minutes : 180
+      const minutes = typeof action.payload?.minutes === 'number' ? action.payload.minutes : 120
       await handleSnooze(item, minutes)
     } else if (action.kind === 'discuss') {
       const text = typeof action.payload?.prompt === 'string' ? action.payload.prompt : undefined
@@ -260,6 +267,7 @@ export function LivingBriefing({
   }
 
   if (loading && !briefing) {
+    if (mode === 'whisper' || mode === 'compact-bar') return null
     return (
       <section className="briefing-shell" aria-label="Living Briefing">
         <div className="pulse-strip">Đang tổng hợp nhịp chủ động…</div>
@@ -271,28 +279,301 @@ export function LivingBriefing({
 
   const { pulse } = briefing
 
+  function renderCompactCard(item: BriefingItem) {
+    const citations = item.citations ?? []
+    const gaps = item.epistemicGaps ?? []
+    const connector = item.connectorHint
+    const hasDetails = Boolean(item.whyNow || citations.length > 0 || gaps.length > 0 || connector)
+    const primaryLabel = item.tier === 'L3' ? 'Xác nhận L3' : 'Duyệt'
+
+    return (
+      <article
+        key={item.id}
+        className="briefing-card briefing-card-progressive"
+        data-tier={item.tier}
+        data-risk={item.riskLevel}
+      >
+        <div className="briefing-card-topline">
+          <div className="briefing-card-meta">
+            <span className="papa-tier-pill" data-tier={item.tier}>
+              {TIER_LABEL[item.tier]}
+            </span>
+            {item.goalTitle && <span className="briefing-eyebrow">{item.goalTitle}</span>}
+          </div>
+          {item.sourceLabel && <span className="papa-card-meta">{item.sourceLabel}</span>}
+        </div>
+
+        <h3 className="briefing-card-title">{item.title}</h3>
+        <p className="briefing-card-summary">{item.summary}</p>
+
+        <div className="briefing-card-actions">
+          <button
+            type="button"
+            className={item.tier === 'L3' ? 'papa-btn-danger papa-btn-sm' : 'papa-btn-sm'}
+            disabled={busyId === item.id}
+            onClick={() => void handleApprove(item)}
+          >
+            {primaryLabel}
+          </button>
+          <button
+            type="button"
+            className="secondary papa-btn-sm"
+            disabled={busyId === item.id}
+            onClick={() => void handleSnooze(item, 120)}
+          >
+            Hoãn 2h
+          </button>
+          <button
+            type="button"
+            className="papa-btn-ghost papa-btn-sm"
+            disabled={busyId === item.id}
+            onClick={() => discussInChat(item)}
+          >
+            Trao đổi
+          </button>
+          <button
+            type="button"
+            className="papa-btn-ghost papa-btn-sm"
+            disabled={busyId === item.id}
+            onClick={() => void handleDismiss(item)}
+          >
+            Bỏ qua
+          </button>
+        </div>
+
+        {hasDetails && (
+          <details className="briefing-more">
+            <summary>
+              Chi tiết bằng chứng
+              {gaps.length > 0 ? ` (${gaps.length} chưa xác minh)` : ''}
+            </summary>
+            <div className="briefing-more-body">
+              {item.whyNow && <p className="briefing-why-now">{item.whyNow}</p>}
+              {citations.length > 0 && (
+                <div className="briefing-citations" aria-label="Bằng chứng trích dẫn">
+                  {citations.map((cit, idx) => {
+                    const safeUrl = safeExternalUrl(cit.url)
+                    if (safeUrl?.startsWith('/')) {
+                      return (
+                        <button
+                          key={`${cit.label}-${idx}`}
+                          type="button"
+                          className="briefing-citation-chip"
+                          title={cit.excerpt ?? cit.source}
+                          onClick={() => openTarget(safeUrl)}
+                        >
+                          {cit.label}
+                        </button>
+                      )
+                    }
+                    if (safeUrl) {
+                      return (
+                        <a
+                          key={`${cit.label}-${idx}`}
+                          className="briefing-citation-chip"
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={cit.excerpt ?? cit.source}
+                        >
+                          {cit.label}
+                        </a>
+                      )
+                    }
+                    return (
+                      <span
+                        key={`${cit.label}-${idx}`}
+                        className="briefing-citation-chip"
+                        title={cit.excerpt ?? cit.source}
+                      >
+                        {cit.label}
+                      </span>
+                    )
+                  })}
+                </div>
+              )}
+              {gaps.length > 0 && (
+                <div className="briefing-epistemic-gap" role="note">
+                  <strong>Chưa xác minh:</strong>
+                  <span>{gaps.join(', ')}</span>
+                </div>
+              )}
+              {connector && (
+                <div className="briefing-connector-hint">
+                  <div>
+                    <strong>{connector.label}</strong>
+                    <small>{connector.reason} Vẫn tiếp tục được với dữ liệu đã có.</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary papa-btn-sm"
+                    onClick={() => openTarget(connector.targetRoute || '/ket-noi')}
+                  >
+                    Kết nối
+                  </button>
+                </div>
+              )}
+            </div>
+          </details>
+        )}
+      </article>
+    )
+  }
+
+  /* ---------- Mode: Whisper Strip (Layout A Hero Chat) ---------- */
+  if (mode === 'whisper') {
+    const chips = items.slice(0, 3)
+    if (chips.length === 0 && pulse.upcomingDeadlines72h === 0) return null
+    return (
+      <div className="whisper-strip" aria-label="Gợi ý chủ động" data-demo-briefing="true">
+        <div className="whisper-chips">
+          {chips.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="whisper-chip"
+              data-tier={item.tier}
+              onClick={() => {
+                if (onOpenDrawer) onOpenDrawer()
+                else discussInChat(item)
+              }}
+            >
+              <span className="whisper-chip-label">{item.title}</span>
+              <span className="whisper-chip-meta">{item.tier === 'L3' ? 'L3' : item.domain}</span>
+            </button>
+          ))}
+          {chips.length === 0 && (
+            <span className="whisper-chip-quiet">
+              {pulse.upcomingDeadlines72h} deadline 72h, {pulse.activeGoals ?? 0} mục tiêu đang canh
+            </span>
+          )}
+        </div>
+        {onOpenDrawer && items.length > 0 && (
+          <button type="button" className="papa-btn-ghost papa-btn-sm" onClick={onOpenDrawer}>
+            Xem đề xuất ({items.length})
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  /* ---------- Mode: Compact 1-Row Bar (Layout C Split) ---------- */
+  if (mode === 'compact-bar') {
+    return (
+      <section
+        className="compact-briefing-bar"
+        aria-label="Tóm tắt chủ động"
+        data-demo-briefing="true"
+      >
+        <div className="compact-briefing-row">
+          <div className="compact-briefing-summary">
+            <span
+              className="papa-ambient-dot"
+              data-state={briefing.ambientState}
+              aria-hidden="true"
+            />
+            <strong>{pulse.pendingDecisions} cần duyệt</strong>
+            <span className="papa-card-meta">{pulse.activeGoals ?? 0} mục tiêu</span>
+            <span className="papa-card-meta">{pulse.upcomingDeadlines72h ?? 0} deadline 72h</span>
+          </div>
+          <button
+            type="button"
+            className="secondary papa-btn-sm"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? 'Thu gọn' : items.length > 0 ? `Mở (${items.length})` : 'Chi tiết'}
+          </button>
+        </div>
+
+        {expanded && (
+          <div className="compact-briefing-expand">
+            {items.length === 0 ? (
+              <p className="papa-empty">Chưa có đề xuất nào chờ duyệt. Mọi thứ đang yên ổn.</p>
+            ) : (
+              <div className="briefing-cards">{items.map(renderCompactCard)}</div>
+            )}
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  /* ---------- Mode: Inline Stream (Layout B Dot Stream) ---------- */
+  if (mode === 'inline-stream') {
+    if (items.length === 0 && autoActed.length === 0 && promotionOffers.length === 0) return null
+    return (
+      <section
+        className="inline-briefing-stream"
+        aria-label="Luồng chủ động"
+        data-demo-briefing="true"
+      >
+        {promotionOffers.map((offer) => (
+          <div
+            key={offer.actionClass}
+            className="briefing-promotion-chip"
+            data-demo-promotion="true"
+          >
+            <span>
+              {offer.label}: duyệt <strong>{offer.consecutiveApproved}</strong> lần liên tiếp. Tự xử
+              lý kèm hoàn tác (L2) từ lần sau?
+            </span>
+            <button
+              type="button"
+              disabled={busyId === offer.actionClass}
+              onClick={() => void acceptPromotion(offer.actionClass)}
+            >
+              Bật L2
+            </button>
+          </div>
+        ))}
+        {items.map((item) => renderCompactCard(item))}
+        {autoActed.slice(0, 2).map((item) => {
+          const canUndoNow = Boolean(item.canUndo && item.status === 'applied')
+          return (
+            <div key={item.id} className="briefing-receipt">
+              <div className="briefing-receipt-head">
+                <span className="briefing-receipt-status">
+                  ✓ {item.receipt?.statusLabel ?? item.title}
+                </span>
+                {canUndoNow && (
+                  <button
+                    type="button"
+                    className="secondary papa-btn-sm"
+                    disabled={busyId === item.id}
+                    onClick={() => void handleUndo(item)}
+                  >
+                    Hoàn tác 24h
+                  </button>
+                )}
+              </div>
+              <span className="papa-row-sub">{item.summary}</span>
+            </div>
+          )
+        })}
+      </section>
+    )
+  }
+
+  /* ---------- Mode: Drawer / Full Briefing Panel ---------- */
   return (
     <section className="briefing-shell" aria-label="Living Briefing" data-demo-briefing="true">
       <div className="pulse-strip">
         <span className="papa-ambient-dot" data-state={briefing.ambientState} aria-hidden="true" />
         <span>
-          <strong>{pulse.pendingDecisions}</strong> cần 1 chạm
+          <strong>{pulse.pendingDecisions}</strong> cần duyệt
         </span>
-        <span>·</span>
         <span>
           <strong>{pulse.activeGoals ?? 0}</strong> mục tiêu
         </span>
-        <span>·</span>
         <span>
           <strong>{pulse.scheduledWaits ?? 0}</strong> chờ kiểm tra
         </span>
-        <span>·</span>
         <span>
           <strong>{pulse.upcomingDeadlines72h ?? 0}</strong> deadline 72h
         </span>
-        <span>·</span>
         <span>
-          <strong>{pulse.silentPreventedToday}</strong> đã chặn nhiễu
+          <strong>{pulse.silentPreventedToday}</strong> chặn nhiễu
         </span>
       </div>
 
@@ -308,8 +589,8 @@ export function LivingBriefing({
       {promotionOffers.map((offer) => (
         <div key={offer.actionClass} className="briefing-promotion-chip" data-demo-promotion="true">
           <span>
-            {offer.label}: duyệt <strong>{offer.consecutiveApproved}</strong> lần liên tiếp — Tự xử
-            lý kèm Hoàn tác (L2) từ lần sau?
+            {offer.label}: duyệt <strong>{offer.consecutiveApproved}</strong> lần liên tiếp. Tự xử
+            lý kèm hoàn tác (L2) từ lần sau?
           </span>
           <button
             type="button"
@@ -339,108 +620,39 @@ export function LivingBriefing({
               : [
                   {
                     kind: 'approve',
-                    label: item.tier === 'L3' ? 'Xác nhận L3' : 'Duyệt 1 chạm',
+                    label: item.tier === 'L3' ? 'Xác nhận L3' : 'Duyệt',
                   },
-                  { kind: 'snooze', label: 'Nhắc lại sau' },
+                  { kind: 'snooze', label: 'Hoãn 2h' },
                   { kind: 'discuss', label: 'Trao đổi' },
                 ]
             const citations = item.citations ?? []
             const gaps = item.epistemicGaps ?? []
             const connector = item.connectorHint
+            const hasDetails = Boolean(
+              item.whyNow || citations.length > 0 || gaps.length > 0 || connector,
+            )
 
             return (
               <article
                 key={item.id}
-                className="briefing-card"
+                className="briefing-card briefing-card-progressive"
                 data-tier={item.tier}
                 data-risk={item.riskLevel}
               >
-                {item.goalTitle && <span className="briefing-eyebrow">↳ {item.goalTitle}</span>}
-
-                <div className="briefing-card-meta">
-                  <span className="papa-tier-pill" data-tier={item.tier}>
-                    {TIER_LABEL[item.tier]}
-                  </span>
-                  <span className="papa-pill papa-domain-pill" data-domain={item.domain}>
-                    {item.domain}
-                  </span>
-                  {item.sourceLabel && (
-                    <span className="source-label">
-                      <strong>{item.sourceLabel}</strong>
+                <div className="briefing-card-topline">
+                  <div className="briefing-card-meta">
+                    <span className="papa-tier-pill" data-tier={item.tier}>
+                      {TIER_LABEL[item.tier]}
                     </span>
-                  )}
+                    <span className="papa-pill papa-domain-pill" data-domain={item.domain}>
+                      {item.domain}
+                    </span>
+                  </div>
+                  {item.goalTitle && <span className="briefing-eyebrow">{item.goalTitle}</span>}
                 </div>
 
-                <h3>{item.title}</h3>
-                <p>{item.summary}</p>
-                {item.whyNow && <p className="briefing-why-now">{item.whyNow}</p>}
-
-                {citations.length > 0 && (
-                  <div className="briefing-citations" aria-label="Bằng chứng trích dẫn">
-                    {citations.map((cit, idx) => {
-                      const safeUrl = safeExternalUrl(cit.url)
-                      if (safeUrl?.startsWith('/')) {
-                        return (
-                          <button
-                            key={`${cit.label}-${idx}`}
-                            type="button"
-                            className="briefing-citation-chip"
-                            title={cit.excerpt ?? cit.source}
-                            onClick={() => openTarget(safeUrl)}
-                          >
-                            {cit.label}
-                          </button>
-                        )
-                      }
-                      if (safeUrl) {
-                        return (
-                          <a
-                            key={`${cit.label}-${idx}`}
-                            className="briefing-citation-chip"
-                            href={safeUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={cit.excerpt ?? cit.source}
-                          >
-                            {cit.label} ↗
-                          </a>
-                        )
-                      }
-                      return (
-                        <span
-                          key={`${cit.label}-${idx}`}
-                          className="briefing-citation-chip"
-                          title={cit.excerpt ?? cit.source}
-                        >
-                          {cit.label}
-                        </span>
-                      )
-                    })}
-                  </div>
-                )}
-
-                {gaps.length > 0 && (
-                  <div className="briefing-epistemic-gap" role="note">
-                    <strong>Chưa xác minh:</strong>
-                    <span>{gaps.join(' · ')}</span>
-                  </div>
-                )}
-
-                {connector && (
-                  <div className="briefing-connector-hint">
-                    <div>
-                      <strong>{connector.label}</strong>
-                      <small>{connector.reason} · Vẫn tiếp tục được với dữ liệu đã có.</small>
-                    </div>
-                    <button
-                      type="button"
-                      className="secondary papa-btn-sm"
-                      onClick={() => openTarget(connector.targetRoute || '/ket-noi')}
-                    >
-                      Kết nối →
-                    </button>
-                  </div>
-                )}
+                <h3 className="briefing-card-title">{item.title}</h3>
+                <p className="briefing-card-summary">{item.summary}</p>
 
                 <div className="briefing-card-actions">
                   {pills.map((pill, idx) => {
@@ -451,7 +663,11 @@ export function LivingBriefing({
                         key={`${pill.kind}-${idx}`}
                         type="button"
                         className={
-                          isDanger ? 'papa-btn-danger' : isPrimary ? undefined : 'secondary'
+                          isDanger
+                            ? 'papa-btn-danger papa-btn-sm'
+                            : isPrimary
+                              ? 'papa-btn-sm'
+                              : 'secondary papa-btn-sm'
                         }
                         disabled={busyId === item.id}
                         onClick={() => void handleMicroAction(item, pill)}
@@ -471,6 +687,82 @@ export function LivingBriefing({
                     </button>
                   )}
                 </div>
+
+                {hasDetails && (
+                  <details className="briefing-more">
+                    <summary>
+                      Chi tiết bằng chứng
+                      {gaps.length > 0 ? ` (${gaps.length} chưa xác minh)` : ''}
+                    </summary>
+                    <div className="briefing-more-body">
+                      {item.whyNow && <p className="briefing-why-now">{item.whyNow}</p>}
+                      {citations.length > 0 && (
+                        <div className="briefing-citations" aria-label="Bằng chứng trích dẫn">
+                          {citations.map((cit, idx) => {
+                            const safeUrl = safeExternalUrl(cit.url)
+                            if (safeUrl?.startsWith('/')) {
+                              return (
+                                <button
+                                  key={`${cit.label}-${idx}`}
+                                  type="button"
+                                  className="briefing-citation-chip"
+                                  title={cit.excerpt ?? cit.source}
+                                  onClick={() => openTarget(safeUrl)}
+                                >
+                                  {cit.label}
+                                </button>
+                              )
+                            }
+                            if (safeUrl) {
+                              return (
+                                <a
+                                  key={`${cit.label}-${idx}`}
+                                  className="briefing-citation-chip"
+                                  href={safeUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title={cit.excerpt ?? cit.source}
+                                >
+                                  {cit.label}
+                                </a>
+                              )
+                            }
+                            return (
+                              <span
+                                key={`${cit.label}-${idx}`}
+                                className="briefing-citation-chip"
+                                title={cit.excerpt ?? cit.source}
+                              >
+                                {cit.label}
+                              </span>
+                            )
+                          })}
+                        </div>
+                      )}
+                      {gaps.length > 0 && (
+                        <div className="briefing-epistemic-gap" role="note">
+                          <strong>Chưa xác minh:</strong>
+                          <span>{gaps.join(', ')}</span>
+                        </div>
+                      )}
+                      {connector && (
+                        <div className="briefing-connector-hint">
+                          <div>
+                            <strong>{connector.label}</strong>
+                            <small>{connector.reason} Vẫn tiếp tục được với dữ liệu đã có.</small>
+                          </div>
+                          <button
+                            type="button"
+                            className="secondary papa-btn-sm"
+                            onClick={() => openTarget(connector.targetRoute || '/ket-noi')}
+                          >
+                            Kết nối
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                )}
               </article>
             )
           })}
@@ -527,7 +819,7 @@ export function LivingBriefing({
                                     target="_blank"
                                     rel="noreferrer"
                                   >
-                                    {line.label} ↗
+                                    {line.label}
                                   </a>
                                 )
                               ) : (
@@ -546,7 +838,7 @@ export function LivingBriefing({
                         className="briefing-receipt-trace"
                         onClick={() => openTarget(receipt.traceUrl)}
                       >
-                        Xem dấu vết →
+                        Xem dấu vết
                       </button>
                     )}
                   </div>

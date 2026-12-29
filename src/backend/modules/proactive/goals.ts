@@ -18,6 +18,7 @@ import { evaluateAttentionGate, recordAttentionDecision } from './attention-gate
 import { createPreparedAction } from './autonomy.ts'
 import { synthesizeBriefing } from './briefing.ts'
 import { dispatchOutboundAlerts } from './outbound-delivery.ts'
+import { canConsumeBackgroundRpd, readRpdBudgetConfig } from './rpd-budget.ts'
 import { emitLifeSignal, notifyOwnerEvent, type DbQueryable } from './signal-bus.ts'
 import { buildEvidenceDigest } from './synthesizer.ts'
 import { evaluateWorthActingOn } from './triage-judge.ts'
@@ -563,6 +564,7 @@ export function registerGoalsModule(
   if (pool && boss && workerEnabled) {
     app.addHook('onReady', async () => {
       try {
+        const cfg = readRpdBudgetConfig()
         await boss.createQueue(GOAL_RECHECK_QUEUE)
         await boss.work(GOAL_RECHECK_QUEUE, { pollingIntervalSeconds: 30 }, async () => {
           const { rows } = await pool.query<{ id: string; owner_id: string }>(
@@ -570,10 +572,12 @@ export function registerGoalsModule(
              WHERE status = 'active'
                AND (next_check_at IS NULL OR next_check_at <= now())
              ORDER BY next_check_at ASC NULLS FIRST
-             LIMIT 10`,
+             LIMIT 25`,
           )
           for (const row of rows) {
             try {
+              const allowed = await canConsumeBackgroundRpd(pool, row.owner_id, 1)
+              if (!allowed) continue
               await evaluateGoalById(pool, row.owner_id, row.id, { boss })
             } catch (err) {
               app.log.warn(
@@ -594,7 +598,7 @@ export function registerGoalsModule(
             }
           }
         })
-        await boss.schedule(GOAL_RECHECK_QUEUE, '*/5 * * * *')
+        await boss.schedule(GOAL_RECHECK_QUEUE, cfg.goalRecheckCron)
       } catch (err) {
         app.log.warn(
           { errorName: err instanceof Error ? err.name : 'Error' },

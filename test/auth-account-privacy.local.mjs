@@ -153,6 +153,11 @@ test(
        VALUES ($1, 'Zalo', 'Capstone Group', 'Meeting note', 'Review slides at 18:00', now(), 'privacy-notif-1')`,
       [id],
     )
+    await pool.query(
+      `INSERT INTO llm_rpd_usage (owner_id, usage_date, provider, model_id, purpose, requests_count)
+       VALUES ($1, CURRENT_DATE, 'openrouter', 'nvidia/nemotron-3.5-super-vl:free', 'triage_pass1', 3)`,
+      [id],
+    )
     const exported = await request('/api/auth/data/export', { cookie: current })
     assert.equal(exported.statusCode, 200, exported.body)
     assert.equal(exported.json().account.id, id)
@@ -162,6 +167,7 @@ test(
     assert.equal(exported.json().standing_goals.length, 1)
     assert.equal(exported.json().outbound_channels.length, 1)
     assert.equal(exported.json().os_notification_events.length, 1)
+    assert.equal(exported.json().llm_rpd_usage.length, 1)
     assert.doesNotMatch(
       exported.body,
       /password_hash|refresh_token_ciphertext|calendar-fixture|api_key_ciphertext|headers_ciphertext|env_ciphertext|secret_ciphertext|byok-cipher-fixture|mcp-header-fixture|mcp-env-fixture|outbound-cipher-fixture/,
@@ -215,6 +221,10 @@ test(
     )
     assert.equal(
       (await pool.query('SELECT 1 FROM os_notification_events WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM llm_rpd_usage WHERE owner_id=$1', [id])).rowCount,
       0,
     )
     await assert.rejects(

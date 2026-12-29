@@ -5,7 +5,11 @@ import pg from 'pg'
 import { runMigrations } from '../migrations/migrate.mjs'
 import { buildApp } from '../dist/backend/app.js'
 import { L3_HARD_LOCKED_ACTIONS } from '../dist/shared/proactive.js'
-import { redactSecrets, unsealOwnerSecret } from '../dist/backend/modules/byok/crypto.js'
+import {
+  redactSecrets,
+  sealOwnerSecret,
+  unsealOwnerSecret,
+} from '../dist/backend/modules/byok/crypto.js'
 import { createOpenRouterFreeNoReasoningFetch } from '../dist/backend/modules/byok/providers.js'
 import {
   createPreparedAction,
@@ -15,9 +19,15 @@ import {
 import { ingestOsNotifications } from '../dist/backend/modules/proactive/os-notifications.js'
 import { formatOutboundMessage } from '../dist/backend/modules/proactive/outbound-delivery.js'
 import { processSignal } from '../dist/backend/modules/proactive/ripple-engine.js'
+import {
+  canConsumeBackgroundRpd,
+  getOwnerRpdBudgetStatus,
+  recordLlmRpdUsage,
+} from '../dist/backend/modules/proactive/rpd-budget.js'
 import { emitLifeSignal } from '../dist/backend/modules/proactive/signal-bus.js'
 import { buildEvidenceDigest } from '../dist/backend/modules/proactive/synthesizer.js'
 import {
+  evaluateWorthActingOn,
   normalizeLlmWorthActingDecision,
   sanitizeJudgeCitations,
 } from '../dist/backend/modules/proactive/triage-judge.js'
@@ -54,7 +64,12 @@ async function cleanupOwner(pool, ownerId, isUuidOwner = false) {
   if (isUuidOwner) {
     await pool.query('DELETE FROM appointment_cases WHERE recipient = $1::uuid', [ownerId])
   }
+  await pool
+    .query('DELETE FROM agent_chat_turns WHERE recipient = $1::uuid', [ownerId])
+    .catch(() => {})
   for (const tbl of [
+    'llm_rpd_usage',
+    'owner_ai_providers',
     'os_notification_events',
     'outbound_channels',
     'standing_goals',
@@ -744,4 +759,264 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
     () => undoAction(pool, goalA.ownerId, l3Action.id),
     (err) => err?.code === 'l3-not-undoable',
   )
+
+  // 8. v3.5 RPD budget pacer & interactive chat-reserve gating
+  const rpdOwner = randomUUID()
+  trackedOwners.add(rpdOwner)
+  const initialRpd = await getOwnerRpdBudgetStatus(pool, rpdOwner, {
+    env: { PAPA_OPENROUTER_RPD_BUDGET: '900', PAPA_OPENROUTER_CHAT_RESERVE_PCT: '15' },
+  })
+  assert.equal(initialRpd.dailyBudget, 900)
+  assert.equal(initialRpd.chatReserve, 135)
+  assert.equal(initialRpd.remainingBackground, 765)
+  assert.equal(initialRpd.canRunBackgroundSweep, true)
+
+  await recordLlmRpdUsage(pool, {
+    ownerId: rpdOwner,
+    provider: 'openrouter',
+    modelId: 'nvidia/nemotron-3.5-super-vl:free',
+    purpose: 'triage_pass1',
+    count: 764,
+  })
+  assert.equal(
+    await canConsumeBackgroundRpd(pool, rpdOwner, 1, {
+      env: { PAPA_OPENROUTER_RPD_BUDGET: '900', PAPA_OPENROUTER_CHAT_RESERVE_PCT: '15' },
+    }),
+    true,
+  )
+  assert.equal(
+    await canConsumeBackgroundRpd(pool, rpdOwner, 2, {
+      env: { PAPA_OPENROUTER_RPD_BUDGET: '900', PAPA_OPENROUTER_CHAT_RESERVE_PCT: '15' },
+    }),
+    false,
+  )
+
+  await recordLlmRpdUsage(pool, {
+    ownerId: rpdOwner,
+    provider: 'openrouter',
+    modelId: 'nvidia/nemotron-3.5-super-vl:free',
+    purpose: 'triage_critic',
+    count: 1,
+  })
+  await recordLlmRpdUsage(pool, {
+    ownerId: rpdOwner,
+    provider: 'openrouter',
+    modelId: 'nvidia/nemotron-3.5-super-vl:free',
+    purpose: 'chat',
+    count: 10,
+  })
+  const pausedRpd = await getOwnerRpdBudgetStatus(pool, rpdOwner, {
+    env: { PAPA_OPENROUTER_RPD_BUDGET: '900', PAPA_OPENROUTER_CHAT_RESERVE_PCT: '15' },
+  })
+  assert.equal(pausedRpd.backgroundUsedToday, 765)
+  assert.equal(pausedRpd.chatUsedToday, 10)
+  assert.equal(pausedRpd.usedToday, 775)
+  assert.equal(pausedRpd.remainingBackground, 0)
+  assert.equal(pausedRpd.canRunBackgroundSweep, false)
+
+  const rpdHttp = await app.inject({
+    method: 'GET',
+    url: '/api/proactive/rpd-budget',
+    headers: { cookie: cookieA },
+  })
+  assert.equal(rpdHttp.statusCode, 200, rpdHttp.body)
+  assert.equal(rpdHttp.json().provider, 'openrouter')
+  assert.equal(typeof rpdHttp.json().resetAtUtcIso, 'string')
+
+  // 9. v3.5 2-pass adversarial self-critic flow & RPD quota gating (offline stubbed fetch)
+  const criticOwner = randomUUID()
+  trackedOwners.add(criticOwner)
+  const byokId = randomUUID()
+  const fakeOrKey = ['sk', 'or', 'v1', 'unit-test-only-dummy-key-123456'].join('-')
+  await pool.query(
+    `INSERT INTO owner_ai_providers
+       (id, owner_id, provider, label, api_key_ciphertext, default_model, fast_model, is_primary)
+     VALUES ($1::uuid, $2, 'openrouter', 'Test OpenRouter', $3, $4, $4, true)`,
+    [
+      byokId,
+      criticOwner,
+      sealOwnerSecret(criticOwner, `byok:${byokId}`, fakeOrKey),
+      'nvidia/nemotron-3.5-super-vl:free',
+    ],
+  )
+  const criticGoal = {
+    id: randomUUID(),
+    ownerId: criticOwner,
+    title: 'Canh lịch đồ án',
+    description: 'Nhắc sớm khi còn dưới 48h, tránh báo giả.',
+    domain: 'study',
+    priority: 'high',
+    status: 'active',
+    linkedSources: ['study_ics'],
+    nextCheckAt: null,
+    lastEvaluatedAt: null,
+    lastDecision: null,
+    lastReason: null,
+    lastEvidenceHash: null,
+    contextNotes: '',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const criticDigest = await buildEvidenceDigest(pool, criticOwner)
+  const makeCompletionResponse = (obj) =>
+    new Response(
+      JSON.stringify({
+        id: 'chatcmpl-test',
+        object: 'chat.completion',
+        created: Math.floor(Date.now() / 1000),
+        model: 'nvidia/nemotron-3.5-super-vl:free',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: JSON.stringify(obj) },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 120, completion_tokens: 60, total_tokens: 180 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+
+  const seenBodies = []
+  const origCriticFetch = globalThis.fetch
+  globalThis.fetch = async (_url, init) => {
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+    seenBodies.push(body)
+    if (seenBodies.length === 1) {
+      return makeCompletionResponse({
+        decision: 'act',
+        reason: 'Pass 1 proposal',
+        severity: 'attention',
+        actionClass: 'goal_proactive_suggestion',
+        tier: 'L2',
+        title: 'Đề xuất nháp',
+        summary: 'Tạm đề xuất nhắc sớm',
+        citations: [{ label: 'Bad', source: 'study_ics', url: 'https://evil.example/x' }],
+        epistemicGaps: [],
+      })
+    }
+    return makeCompletionResponse({
+      decision: 'wait_until',
+      reason: 'Pass 2 critic: chưa có deadline <=48h nên tạm hoãn',
+      severity: 'calm',
+      waitUntilIso: new Date(Date.now() + 24 * 3_600_000).toISOString(),
+      actionClass: 'goal_proactive_suggestion',
+      tier: 'L1',
+      citations: [],
+      epistemicGaps: ['Chưa có deadline .ics sắp tới'],
+    })
+  }
+  try {
+    const criticOutcome = await evaluateWorthActingOn(pool, criticOwner, criticGoal, criticDigest, {
+      force: true,
+    })
+    assert.equal(seenBodies.length, 2, 'Pass 1 + Pass 2 critic should make 2 fetch calls')
+    assert.equal(criticOutcome.criticRan, true)
+    assert.equal(criticOutcome.decision.decision, 'wait_until')
+    assert.equal(criticOutcome.decision.tier, 'L1')
+    assert.ok(criticOutcome.decision.usedModel?.endsWith('+critic'))
+    assert.deepEqual(seenBodies[0]?.reasoning, { enabled: false })
+  } finally {
+    globalThis.fetch = origCriticFetch
+  }
+  const rpdAfterCritic = await getOwnerRpdBudgetStatus(pool, criticOwner)
+  assert.equal(rpdAfterCritic.backgroundUsedToday, 2)
+
+  // Targeted conservative critic (E5_Tuned_Harness): skip Pass 2 on 'silent' even for high-priority goal
+  let silentCalls = 0
+  globalThis.fetch = async () => {
+    silentCalls += 1
+    return makeCompletionResponse({
+      decision: 'silent',
+      reason: 'Không có tín hiệu vượt ngưỡng',
+      severity: 'calm',
+      actionClass: 'goal_proactive_suggestion',
+      tier: 'L1',
+      citations: [{ label: 'Study', source: 'study_ics', url: '/hoc-tap' }],
+      epistemicGaps: [],
+    })
+  }
+  try {
+    const silentOutcome = await evaluateWorthActingOn(pool, criticOwner, criticGoal, criticDigest, {
+      force: true,
+    })
+    assert.equal(silentCalls, 1, 'Targeted critic must NOT run on calm silent decisions')
+    assert.equal(silentOutcome.criticRan, false)
+    assert.equal(silentOutcome.decision.decision, 'silent')
+  } finally {
+    globalThis.fetch = origCriticFetch
+  }
+  const rpdAfterSilent = await getOwnerRpdBudgetStatus(pool, criticOwner)
+  assert.equal(rpdAfterSilent.backgroundUsedToday, 3)
+
+  // Exhaust background quota -> Pass 2 critic must be skipped to protect chat reserve
+  await recordLlmRpdUsage(pool, {
+    ownerId: criticOwner,
+    provider: 'openrouter',
+    modelId: 'nvidia/nemotron-3.5-super-vl:free',
+    purpose: 'triage_pass1',
+    count: rpdAfterSilent.remainingBackground,
+  })
+  let passOnlyCalls = 0
+  globalThis.fetch = async () => {
+    passOnlyCalls += 1
+    return makeCompletionResponse({
+      decision: 'act',
+      reason: 'Pass 1 only when background RPD exhausted',
+      severity: 'attention',
+      actionClass: 'goal_proactive_suggestion',
+      tier: 'L2',
+      title: 'Cảnh báo khi hết quota critic',
+      summary: 'Giữ nguyên an toàn L1',
+      citations: [{ label: 'Bad', source: 'study_ics', url: 'https://evil.example/y' }],
+      epistemicGaps: [],
+    })
+  }
+  try {
+    const noCriticOutcome = await evaluateWorthActingOn(
+      pool,
+      criticOwner,
+      criticGoal,
+      criticDigest,
+      { force: true },
+    )
+    assert.equal(passOnlyCalls, 1, 'Critic must be skipped when background RPD is exhausted')
+    assert.equal(noCriticOutcome.criticRan, false)
+    assert.equal(noCriticOutcome.decision.tier, 'L1')
+    assert.equal(noCriticOutcome.decision.citations[0].url, null)
+  } finally {
+    globalThis.fetch = origCriticFetch
+  }
+
+  // 10. v3.5 GET /api/chat/conversations owner isolation
+  const convoA = randomUUID()
+  const convoB = randomUUID()
+  await pool.query(
+    `INSERT INTO agent_chat_turns (recipient, conversation_id, id, message, response)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 'Hôm nay mình có deadline gì?', '{}'::jsonb)`,
+    [goalA.ownerId, convoA, randomUUID()],
+  )
+  await pool.query(
+    `INSERT INTO agent_chat_turns (recipient, conversation_id, id, message, response)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 'Tin nhắn riêng của B', '{}'::jsonb)`,
+    [goalB.ownerId, convoB, randomUUID()],
+  )
+  const listConvA = await app.inject({
+    method: 'GET',
+    url: '/api/chat/conversations',
+    headers: { cookie: cookieA },
+  })
+  assert.equal(listConvA.statusCode, 200, listConvA.body)
+  assert.equal(listConvA.json().conversations.length, 1)
+  assert.equal(listConvA.json().conversations[0].conversationId, convoA)
+  assert.ok(listConvA.json().conversations[0].title.includes('deadline'))
+
+  const listConvB = await app.inject({
+    method: 'GET',
+    url: '/api/chat/conversations',
+    headers: { cookie: cookieB },
+  })
+  assert.equal(listConvB.statusCode, 200, listConvB.body)
+  assert.equal(listConvB.json().conversations.length, 1)
+  assert.equal(listConvB.json().conversations[0].conversationId, convoB)
 })

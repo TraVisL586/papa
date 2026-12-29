@@ -48,7 +48,13 @@ function goalBadge(goal: StandingGoal): { label: string; waiting?: boolean; acti
   return { label: 'Đang canh' }
 }
 
-export function GoalsBar({ onOpenOps }: { onOpenOps?: () => void }) {
+export function GoalsBar({
+  onOpenOps,
+  compact = false,
+}: {
+  onOpenOps?: () => void
+  compact?: boolean
+}) {
   const { pushToast } = useUndoToast()
   const confirm = useConfirmDialog()
   const [goals, setGoals] = useState<StandingGoal[]>([])
@@ -194,13 +200,17 @@ export function GoalsBar({ onOpenOps }: { onOpenOps?: () => void }) {
   }
 
   return (
-    <div className="goals-bar" aria-label="Mục tiêu thường trực" data-demo-goals="true">
+    <div
+      className={compact ? 'goals-bar goals-bar-compact' : 'goals-bar'}
+      aria-label="Mục tiêu thường trực"
+      data-demo-goals="true"
+    >
       <div className="goals-bar-head">
         <span className="goals-bar-label">Mục tiêu đang canh ({activeGoals.length})</span>
         <div className="papa-row-actions">
           {onOpenOps && activeGoals.length > 0 && (
             <button type="button" className="papa-btn-sm papa-btn-ghost" onClick={onOpenOps}>
-              Quản lý →
+              Quản lý
             </button>
           )}
           <button

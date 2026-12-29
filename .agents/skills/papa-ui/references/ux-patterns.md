@@ -9,16 +9,17 @@ Interaction architecture for PAPA's full-SPA proactive workspace.
 - Live Voice calls, active NDJSON streams, composer drafts, and the Undo stack survive route switches.
 - Top navigation stays minimal: **4 destinations** (`Trang chủ`, `Hộp thư`, `Hoạt động nền`, `Tài khoản`) + **`⌘K` Command Bar** + **Ambient Signal Dot** + Light/Dark theme toggle.
 
-## 2. Duet Co-Working Split-Pane
-- **Desktop (`>=1024px`):**
-  - **Left Pane (~44%):** Living Briefing + unified `ChatHome` + persistent Voice Call Dock.
-  - **Right Pane (~56%):** Live interactive Artifact Canvas (Abby Cart + Spend Guard, Finance Ledger/Forecast, Calendar Week, Workshop Ticket, or Proactive Ops & Undo Ledger).
-- **Mobile (`<1024px`):**
-  - 2-tab pill switcher (`Briefing & Chat` / `Canvas`), `44×44px` minimum touch targets, zero horizontal page overflow.
-- Deep links (`/mua-sam`, `/tai-chinh*`, `/ca-nhan*`, `/workshop*`, `/hop-thu`, `/hoat-dong-nen`, `/tai-khoan*`, `/gio-theo-doi/:id`, `/viec/:id`) open directly inside the Canvas with chat context attached.
+## 2. Chat-Centric Layouts (A / B / C Switcher, v3.5)
+- Managed by `src/frontend/src/shared/layout/useLayoutMode.ts` (`'canvas' | 'stream' | 'split'`), synced with `?layout=`, `localStorage('papa.layoutMode')`, `popstate`, `storage`, and `papa:set-layout` (default `'canvas'`).
+- **Layout A (`canvas`, default):** Collapsible `248px` Left Rail (`+ Chat mới`, quick tools, active Standing Goals, recent conversations via `GET /api/chat/conversations`, live RPD quota pill via `GET /api/proactive/rpd-budget`) + Center Hero Chat + On-Demand Right Artifact Sheet (`0px` closed -> `460px` desktop / mobile drawer, `Esc` or `×`).
+- **Layout B (`stream`):** Zero sidebars; centered `max-width: 820px` stream interleaving proactive cards inline with sticky composer and top tool chips.
+- **Layout C (`split`):** Chat-first `58% / 42%` split with 1-row collapsible proactive bar + collapsible right Canvas.
+- Deep links (`/mua-sam`, `/tai-chinh*`, `/ca-nhan*`, `/workshop*`, `/hop-thu`, `/hoat-dong-nen`, `/tai-khoan*`, `/gio-theo-doi/:id`, `/viec/:id`) open directly inside the Canvas/sheet with chat context attached.
+- **Responsive Master–Detail & Ops:** `InboxPage` uses a `max-width: 1380px` 2-pane Master–Detail layout (`320–380px` thread list + `flex: 1` detail preview with `"Mở trong Chat"`, 1 col at `<=900px`). `OpsPage` uses a `max-width: 1380px` 2-col grid pairing the **RPD Budget Pacer** + Standing Goals with Watchers, Silent Log, and Background Jobs.
 
-## 3. Zero-Prompt Living Briefing (`/`)
-- Opens immediately with deterministic backend data (`GET /api/briefing/current`)—zero spinner-blocked LLM call on page load:
+## 3. Hero Chat Stage & Zero-Prompt Living Briefing (`/`)
+- `ChatHome` keeps the `16px` auto-grow sticky composer **above the fold at `scrollTop=0`** across all 3 layouts, with `/` slash commands (`/muc-tieu`, `/lich`, `/hoc-tap`, `/chi-tieu`, `/ket-noi`, `/tu-chu`, `/kiem-tra`).
+- `LivingBriefing` opens immediately with deterministic backend data (`GET /api/briefing/current`) in progressive-disclosure modes (`whisper`, `inline-stream`, `compact-bar`, `drawer`): max 2 summary lines per card + 1-tap `Duyệt` / `Hoãn 2h` / `Trao đổi` / `Bỏ qua`, with `whyNow`, citations, `Chưa xác minh:`, and connector hints inside collapsible `<details>`:
   1. **Pulse Strip:** 1-line `tabular-nums` health summary (`N cần 1 chạm · G mục tiêu · W chờ kiểm tra · D deadline 72h · S đã chặn nhiễu`).
   2. **`GoalsBar`:** Scrollable horizontal strip of active `Standing Goals` with self-scheduled wait badges (`Chờ dd/mm` / `Đang canh`), inline `+ Mục tiêu` popover, and `Đánh giá ngay`.
   3. **Decision Queue:** max **3** prioritized threaded Dot cards (`↳ <goalTitle>`, inline citations, calm amber `Chưa xác minh:` epistemic gap callout, Just-in-Time connector hint, and 2–3 micro-pills). Eligible L1 cards group under a **`Duyệt nhanh (N)`** batch bar; L3 cards stay visually isolated with explicit confirmation.

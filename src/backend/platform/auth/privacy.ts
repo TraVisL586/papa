@@ -32,6 +32,7 @@ const v2OwnerTables = [
   'standing_goals',
   'outbound_channels',
   'os_notification_events',
+  'llm_rpd_usage',
 ] as const
 const recipientTables = [
   'agent_conversation_summaries',

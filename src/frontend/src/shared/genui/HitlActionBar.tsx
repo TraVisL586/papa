@@ -398,7 +398,7 @@ function ApiActionButton({
               <>
                 {' '}
                 <a className="genui-case-link" href={`${effectiveSavedPath}?trong-chat=1`}>
-                  Mở cuộc hẹn →
+                  Mở cuộc hẹn
                 </a>
               </>
             )}

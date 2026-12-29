@@ -281,6 +281,34 @@ export const ActionSnoozeRequestSchema = z
   .strict()
 export type ActionSnoozeRequest = z.input<typeof ActionSnoozeRequestSchema>
 
+export const RpdBudgetStatusSchema = z
+  .object({
+    provider: z.string().trim().min(1).max(60),
+    usageDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    usedToday: z.number().int().nonnegative(),
+    chatUsedToday: z.number().int().nonnegative(),
+    backgroundUsedToday: z.number().int().nonnegative(),
+    dailyBudget: z.number().int().nonnegative(),
+    chatReservePct: z.number().int().min(0).max(90),
+    chatReserve: z.number().int().nonnegative(),
+    remainingBackground: z.number().int().nonnegative(),
+    canRunBackgroundSweep: z.boolean(),
+    resetAtUtcIso: z.string().datetime({ offset: true }),
+  })
+  .strict()
+export type RpdBudgetStatus = z.infer<typeof RpdBudgetStatusSchema>
+
+export const ChatConversationSummarySchema = z
+  .object({
+    conversationId: z.string().uuid(),
+    title: z.string().trim().min(1).max(200),
+    lastMessage: z.string().max(300).optional(),
+    turnCount: z.number().int().nonnegative(),
+    updatedAt: z.string().datetime({ offset: true }),
+  })
+  .strict()
+export type ChatConversationSummary = z.infer<typeof ChatConversationSummarySchema>
+
 const hhmmPattern = /^([01]\d|2[0-3]):[0-5]\d$/
 
 export const QuietHoursSchema = z

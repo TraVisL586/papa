@@ -5,6 +5,7 @@ import { InboxPage, type Notice } from '../features/inbox/InboxPage'
 import { LoginPage } from '../features/auth/LoginPage'
 import { useAccount } from '../features/auth/account'
 import { ConfirmDialogProvider } from '../shared/proactive/ConfirmDialog'
+import { useLayoutMode } from '../shared/layout/useLayoutMode'
 import { fetchCurrentBriefing, fetchDemoStatus } from '../shared/proactive/api'
 import type { DemoScenarioId, ProactiveBriefing, SignalSeverity } from '../shared/proactive/types'
 import { UndoToastProvider } from '../shared/proactive/UndoToast'
@@ -107,6 +108,7 @@ function AppContent() {
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme)
   const [commandOpen, setCommandOpen] = useState(false)
   const [ambientOpen, setAmbientOpen] = useState(false)
+  const [layoutMode, setLayoutMode] = useLayoutMode()
   const [activeCanvas, setActiveCanvas] = useState<CanvasTab>('study')
   const [briefingState, setBriefingState] = useState<SignalSeverity>('calm')
   const [pendingCount, setPendingCount] = useState(0)
@@ -291,7 +293,8 @@ function AppContent() {
     screen = (
       <DuetWorkspace
         account={session.account}
-        activeCanvas={activeCanvas}
+        layoutMode={layoutMode}
+        activeCanvas={activeCanvas === 'briefing' ? 'study' : activeCanvas}
         onSelectCanvas={setActiveCanvas}
         onBriefingChange={handleBriefingChange}
         chatNode={
@@ -376,6 +379,15 @@ function AppContent() {
       ambientOpen={ambientOpen}
       onToggleAmbient={() => setAmbientOpen((prev) => !prev)}
       onCloseAmbient={() => setAmbientOpen(false)}
+      layoutMode={layoutMode}
+      onChangeLayoutMode={setLayoutMode}
+      demoSlot={
+        isDemoAccount ? (
+          <Suspense fallback={null}>
+            <DemoMissionDrawer inline onSelectCanvas={setActiveCanvas} />
+          </Suspense>
+        ) : undefined
+      }
     >
       <Suspense
         fallback={
@@ -392,17 +404,13 @@ function AppContent() {
         onClose={() => setCommandOpen(false)}
         demoMode={isDemoAccount}
         proactiveReady={proactiveReady}
+        layoutMode={layoutMode}
+        onChangeLayoutMode={setLayoutMode}
         onToggleTheme={toggleTheme}
         onOpenAmbient={() => setAmbientOpen(true)}
         onSelectCanvas={setActiveCanvas}
         onRunDemoScenario={isDemoAccount ? handleDemoScenario : undefined}
       />
-
-      {isDemoAccount && (
-        <Suspense fallback={null}>
-          <DemoMissionDrawer onSelectCanvas={setActiveCanvas} />
-        </Suspense>
-      )}
 
       {session.account && (
         <OnboardingPermissions

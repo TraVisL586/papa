@@ -36,6 +36,8 @@ export function createConversationRepository() {
           .map(([id, turns]) => ({
             id: id.slice(prefix.length),
             title: turns[0].message.slice(0, 60),
+            lastMessage: turns.at(-1)!.message.slice(0, 120),
+            turnCount: turns.length,
             updatedAt: turns.at(-1)!.createdAt,
             ...(turns[0].response.conversationMode
               ? { mode: turns[0].response.conversationMode }
@@ -45,11 +47,18 @@ export function createConversationRepository() {
       const { rows } = await db.query<{
         id: string
         title: string
+        lastMessage: string | null
+        turnCount: number
         mode: string | null
         updatedAt: Date
       }>(
-        `SELECT id, title, mode, latest AS "updatedAt" FROM (
+        `SELECT id, title, last_message AS "lastMessage", turn_count AS "turnCount", mode, latest AS "updatedAt" FROM (
         SELECT DISTINCT ON (conversation_id) conversation_id AS id, left(message, 60) AS title,
+          last_value(left(message, 120)) OVER (
+            PARTITION BY conversation_id ORDER BY created_at, id
+            ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+          ) AS last_message,
+          count(*) OVER (PARTITION BY conversation_id)::int AS turn_count,
           response->>'conversationMode' AS mode,
           max(created_at) OVER (PARTITION BY conversation_id) AS latest
         FROM agent_chat_turns WHERE recipient = $1 AND created_at > now() - interval '7 days'
@@ -57,9 +66,11 @@ export function createConversationRepository() {
       ) conversations ORDER BY latest DESC, id LIMIT 30`,
         [owner],
       )
-      return rows.map(({ id, title, mode, updatedAt }) => ({
+      return rows.map(({ id, title, lastMessage, turnCount, mode, updatedAt }) => ({
         id,
         title,
+        ...(lastMessage ? { lastMessage } : {}),
+        turnCount,
         updatedAt,
         ...(mode ? { mode } : {}),
       }))

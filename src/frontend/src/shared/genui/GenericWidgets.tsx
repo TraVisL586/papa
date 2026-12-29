@@ -309,7 +309,7 @@ export function GenericMediaCardWidgetView({ widget }: { widget: GenericMediaCar
         )}
         {externalUrl && (
           <a href={externalUrl} target="_blank" rel="noreferrer" className="secondary-link">
-            Mở liên kết ↗
+            Mở liên kết
           </a>
         )}
         {meta && <small style={{ color: 'var(--muted)' }}>{meta}</small>}

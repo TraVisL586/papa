@@ -37,15 +37,22 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
     <ConfirmContext.Provider value={confirm}>
       {children}
       {pending && (
-        <div
+        <dialog
+          open
           className="papa-confirm-backdrop"
-          role="dialog"
           aria-modal="true"
           aria-labelledby="papa-confirm-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) close(false)
+          onCancel={(e) => {
+            e.preventDefault()
+            close(false)
           }}
         >
+          <button
+            type="button"
+            className="papa-dialog-scrim"
+            aria-label="Đóng hộp thoại xác nhận"
+            onClick={() => close(false)}
+          />
           <div
             className="papa-confirm-card"
             data-danger={pending.options.danger ? 'true' : undefined}
@@ -66,7 +73,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </ConfirmContext.Provider>
   )

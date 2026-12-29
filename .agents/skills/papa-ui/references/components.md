@@ -51,3 +51,8 @@ All components compose from `references/tokens.md` and `references/surfaces.md` 
 - **Just-in-Time Connector Card:** Info-tinted inline prompt suggesting an optional connector (e.g., GitHub) with 1-click jump to Hub and *"Vẫn tiếp tục được với dữ liệu đã có"*.
 - **3-Line Notion Receipt:** Completed L2 / approved cards show emerald check status, max 3 bullet lines with links, trace link, and **`Hoàn tác 24h`**.
 - **Hub 3 Sub-Tabs:** **BYOK** (highlighting OpenRouter `:free` with 1-click fill), **MCP Hub** (searchable/filterable presets + Custom MCP form + risk acknowledgment), and **Đẩy chủ động** (Telegram Bot / HTTPS Webhook channels with masked secret hint).
+
+## 10. PAPA v3.5 Chat-Centric & Anti-Slop Rules
+- **Layout Switcher (`[A | B | C]`):** Compact segmented control in header & `⌘K` CommandBar toggling `canvas` / `stream` / `split`.
+- **RPD Budget Pacer Card (`OpsPage` & Left Rail pill):** Displays `usedToday / dailyBudget`, interactive `chatReserve`, `remainingBackground`, sweep eligibility, and VN reset timestamp (`resetAtUtcIso`).
+- **Accessibility & `/unslop-anything` Baseline (`0` findings):** Native `<dialog>` / `<button>` scrims (no clickable `<div>`), visible keyboard focus rings, crisp `home` / `bolt` icons instead of decorative sparkles, `transform: scaleX(...)` progress animations instead of layout animations, zero decorative pulses/glows/edge-stripes, and no trailing template arrows or em-dash clutter in UI copy.

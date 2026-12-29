@@ -35,6 +35,7 @@ import {
   updateOutboundChannel,
 } from './outbound-delivery.ts'
 import { processSignal } from './ripple-engine.ts'
+import { getOwnerRpdBudgetStatus } from './rpd-budget.ts'
 import {
   BRIEFING_SYNTH_QUEUE,
   SIGNAL_DISPATCH_QUEUE,
@@ -381,6 +382,12 @@ export function registerProactiveModule(app: FastifyInstance, options: RegisterP
         evaluateMatchingGoals(pool, targetOwnerId, 'os_notifications', { boss }),
     })
     return result
+  })
+
+  app.get('/api/proactive/rpd-budget', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    return getOwnerRpdBudgetStatus(pool, ownerId)
   })
 
   app.get('/api/proactive/silent-log', async (request, reply) => {

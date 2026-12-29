@@ -135,7 +135,7 @@ export function PersonalEventDetailWidget({ widget }: { widget: WidgetType }) {
         {showInlineJoin && safeJoinUrl && (
           <div>
             <a className="genui-case-link" href={safeJoinUrl} target="_blank" rel="noreferrer">
-              Vào phòng họp ↗
+              Vào phòng họp
             </a>
           </div>
         )}
