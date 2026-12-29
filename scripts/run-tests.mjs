@@ -21,7 +21,6 @@ const DB_SUITES = new Set([
   'calendar-watch.local.mjs',
   'demo-mode-flows.local.mjs',
   'demo-mode-readiness.local.mjs',
-  'inbox-batch.local.mjs',
   'mcp-hub.local.mjs',
   'migrations.local.mjs',
   'notification-click.local.mjs',

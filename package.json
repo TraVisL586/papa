@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
-    "build": "tsc -p tsconfig.frontend.json && vite build && tsc -p tsconfig.backend.json && node scripts/copy-build-skills.mjs",
+    "build": "node -e \"import('node:fs').then(fs=>fs.rmSync('dist',{recursive:true,force:true}))\" && tsc -p tsconfig.frontend.json && vite build && tsc -p tsconfig.backend.json && node scripts/copy-build-skills.mjs",
     "build:skills": "node scripts/copy-build-skills.mjs",
     "typecheck": "tsc -p tsconfig.frontend.json --noEmit && tsc -p tsconfig.backend.json --noEmit",
     "lint": "eslint src scripts migrations test",

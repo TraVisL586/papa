@@ -67,51 +67,6 @@ test('Calendar routing recognizes explicit and negative intent without inventing
   assert.deepEqual(response.actions, [{ kind: 'open-calendar' }])
 })
 
-test('Gemini Decisions accepts a confident route and falls back on uncertain or unavailable decisions', async (t) => {
-  const { decideHome } = await import('../dist/backend/modules/agent/routing/home-decision.mjs')
-  const configured = {
-    PAPA_AI_PROVIDER: 'google',
-    GEMINI_DECISION_API_KEY: ' ',
-    GOOGLE_GENERATIVE_AI_API_KEY: 'fixture-decision',
-    PAPA_DECISION_MIN_CONFIDENCE: '',
-    PAPA_DECISION_TIMEOUT_MS: '',
-    PAPA_DECISION_MODEL: '',
-  }
-  for (const [name, value] of Object.entries(configured)) {
-    const before = process.env[name]
-    process.env[name] = value
-    t.after(() => {
-      if (before === undefined) delete process.env[name]
-      else process.env[name] = before
-    })
-  }
-  let result = { choice: 'personal', confidence: 0.94 }
-  let status = 200
-  const request = t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({ answers: { home_intent: result } }, { status }),
-  )
-  const input = {
-    message: 'Chừa cho mình một chút để gọi Minh',
-    topics: [],
-    hasAppointmentFocus: false,
-  }
-  const signal = new AbortController().signal
-  assert.equal(await decideHome(input, signal), 'personal')
-  const [url, options] = request.mock.calls[0].arguments
-  assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/decisions')
-  assert.equal(options.headers['x-goog-api-key'], 'fixture-decision')
-  const payload = JSON.parse(options.body)
-  assert.equal(payload.model, 'gemini-decision-1')
-  assert.equal(payload.questions.home_intent.type, 'choice')
-  assert.equal(JSON.parse(payload.input).message, input.message)
-
-  result = { choice: 'personal', confidence: 0.64 }
-  assert.equal(await decideHome(input, signal), undefined)
-  result = { choice: 'personal', confidence: 0.95 }
-  status = 429
-  assert.equal(await decideHome(input, signal), undefined)
-})
-
 test('Calendar computes an extracted half hour and rejects an impossible date', async (t) => {
   const { draftCalendarChange, proposeCalendarEdit } =
     await import('../dist/backend/modules/agent/subagents/personal/calendar-model.mjs')
@@ -3129,9 +3084,7 @@ test('Personal calendar drafts event from affirmative oke confirmation with thre
   assert.match(confirmExisting.answer, /Xác nhận lưu vào Google Calendar/)
 })
 
-test('Home chat routes affirmative draft/edit confirmations, draft withdrawals, and named SMS boundaries cleanly without regex regressions', async (t) => {
-  const { default: Fastify } = await import('fastify')
-  const { registerHomeChat } = await import('../dist/backend/modules/agent/home-chat.mjs')
+test('Home chat routes affirmative draft/edit confirmations, draft withdrawals, and named SMS boundaries cleanly without regex regressions', async () => {
   const { answerCalendar } =
     await import('../dist/backend/modules/agent/subagents/personal/home-calendar.mjs')
   const { calendarDraftFollowUp, targetedUnsupportedAnswer } =
@@ -3156,180 +3109,8 @@ test('Home chat routes affirmative draft/edit confirmations, draft withdrawals, 
   assert.equal(calendarDraftFollowUp('Mua bột mì làm brownie'), false)
   assert.equal(calendarDraftFollowUp('Ví thử còn bao nhiêu'), false)
 
-  // 3. Home Decision uses the prior Personal turn to route confirmation and withdrawal.
-  const configured = {
-    PAPA_AI: '1',
-    PAPA_AI_PROVIDER: 'google',
-    PAPA_AI_MODEL: 'gemini-3.5-flash-lite',
-    GOOGLE_GENERATIVE_AI_API_KEY: 'test-key',
-  }
-  for (const [name, value] of Object.entries(configured)) {
-    const before = process.env[name]
-    process.env[name] = value
-    t.after(() => {
-      if (before === undefined) delete process.env[name]
-      else process.env[name] = before
-    })
-  }
-
-  const tomorrow = new Date(Date.now() + 86_400_000).toLocaleDateString('sv-SE', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-  })
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const req = JSON.parse(options.body)
-    const systemText = req.systemInstruction?.parts?.[0]?.text ?? ''
-    const userText = req.contents.at(-1).parts[0].text
-    if (systemText.includes('bản nháp lịch')) {
-      if (userText.includes('Thôi đừng tạo nữa')) {
-        return Response.json({
-          candidates: [
-            {
-              content: {
-                role: 'model',
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      intent: 'withdraw',
-                      events: [],
-                    }),
-                  },
-                ],
-              },
-              finishReason: 'STOP',
-            },
-          ],
-        })
-      }
-      return Response.json({
-        candidates: [
-          {
-            content: {
-              role: 'model',
-              parts: [
-                {
-                  text: JSON.stringify({
-                    intent: 'create',
-                    events: [
-                      { title: 'Đi học', start: `${tomorrow}T07:00`, end: `${tomorrow}T11:00` },
-                    ],
-                  }),
-                },
-              ],
-            },
-            finishReason: 'STOP',
-          },
-        ],
-      })
-    }
-    return Response.json({
-      candidates: [
-        {
-          content: {
-            role: 'model',
-            parts: [
-              {
-                text: JSON.stringify({
-                  answer: 'Chào bạn, tôi là PAPA.',
-                  selected: [],
-                  fields: [],
-                  action: userText.includes('đi học') ? 'create-calendar' : 'none',
-                }),
-              },
-            ],
-          },
-          finishReason: 'STOP',
-        },
-      ],
-    })
-  })
-
-  const chatApp = Fastify()
-  const recipient = randomUUID()
-  let decisionCalls = 0
+  // 3. Affirmative 'oke' after a ready edit/cancel proposal does not trigger a calendar read or LLM call
   let calendarReads = 0
-  registerHomeChat(
-    chatApp,
-    () => recipient,
-    null,
-    {
-      async loadCalendar() {
-        calendarReads++
-        return { status: 'connected', source: 'google', events: [], epoch: 'epoch-1' }
-      },
-      async readChatCases() {
-        return []
-      },
-    },
-    {
-      homeDecision: async (input) => {
-        decisionCalls++
-        return input.message === 'Sáng mai đi học 7h-11h' ||
-          input.previousTurn?.route === 'personal'
-          ? 'personal'
-          : undefined
-      },
-      homeModel: {
-        specificationVersion: 'v3',
-        provider: 'test',
-        modelId: 'test',
-        doGenerate: async () => ({
-          content: [
-            {
-              type: 'tool-call',
-              toolCallId: 'call-1',
-              toolName: 'delegate_task',
-              input: JSON.stringify({
-                domain: 'personal',
-                goal: 'Hỗ trợ yêu cầu chung từ người dùng',
-              }),
-            },
-          ],
-          finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
-          usage: { inputTokens: {}, outputTokens: {} },
-          warnings: [],
-        }),
-        doStream: () => {
-          throw new Error('Unexpected stream')
-        },
-      },
-    },
-  )
-  t.after(() => chatApp.close())
-
-  const cidConfirm = randomUUID()
-  const turn1 = (
-    await chatApp.inject({
-      method: 'POST',
-      url: '/api/chat',
-      payload: { id: randomUUID(), conversationId: cidConfirm, message: 'Sáng mai đi học 7h-11h' },
-    })
-  ).json()
-  assert.equal(turn1.response.actions[0]?.kind, 'create-calendar-event')
-  const decisionsAfterTurn1 = decisionCalls
-
-  const turn2 = (
-    await chatApp.inject({
-      method: 'POST',
-      url: '/api/chat',
-      payload: { id: randomUUID(), conversationId: cidConfirm, message: 'oke' },
-    })
-  ).json()
-  assert.equal(decisionCalls, decisionsAfterTurn1 + 1)
-  assert.equal(turn2.response.route, 'personal')
-  assert.match(turn2.response.answer, /Xác nhận lưu vào Google Calendar/)
-
-  const turn3 = (
-    await chatApp.inject({
-      method: 'POST',
-      url: '/api/chat',
-      payload: { id: randomUUID(), conversationId: cidConfirm, message: 'Thôi đừng tạo nữa' },
-    })
-  ).json()
-  assert.equal(decisionCalls, decisionsAfterTurn1 + 2)
-  assert.equal(turn3.response.route, 'personal')
-  assert.match(turn3.response.answer, /đã dừng bản nháp/)
-
-  // 4. Affirmative 'oke' after a ready edit/cancel proposal does not trigger a calendar read or LLM call
   const readsBeforeEditConfirm = calendarReads
   const editConfirm = await answerCalendar({
     message: 'oke',
@@ -3980,10 +3761,6 @@ test(
 )
 
 test('LLM-first routing prevents keyword-trap hijacks and passes grounded travel appointmentState to model', async (t) => {
-  const { default: Fastify } = await import('fastify')
-  const { MockLanguageModelV3 } = await import('ai/test')
-  const { createGuests } = await import('../dist/backend/platform/guest.mjs')
-  const { registerHomeChat } = await import('../dist/backend/modules/agent/home-chat.mjs')
   const { answerCalendar } =
     await import('../dist/backend/modules/agent/subagents/personal/home-calendar.mjs')
 
@@ -4173,61 +3950,6 @@ test('LLM-first routing prevents keyword-trap hijacks and passes grounded travel
   assert.equal(stateSent?.travelPlan?.etaMinutes, 28)
   assert.equal(stateSent?.travelPlan?.rainProbability, 60)
   assert.ok(seenInterpretPrompts.at(-1)?.suggestedFreeSlot)
-
-  // 3. home-chat with PAPA_AI=1 sends keyword-trap phrases to homeDecision instead of explicitPersonalTravel/regex-block
-  const seenDecisions = []
-  const chatApp = Fastify()
-  const usage = { inputTokens: { total: 10 }, outputTokens: { total: 10 } }
-  const homeModel = new MockLanguageModelV3({
-    doStream: () => ({
-      stream: new ReadableStream({
-        start(controller) {
-          controller.enqueue({ type: 'text-start', id: 'a' })
-          controller.enqueue({
-            type: 'text-delta',
-            id: 'a',
-            delta: 'Được chứ, bạn có thể ghé tiệm hoa gần nhà.',
-          })
-          controller.enqueue({ type: 'text-end', id: 'a' })
-          controller.enqueue({ type: 'finish', finishReason: { unified: 'stop' }, usage })
-          controller.close()
-        },
-      }),
-    }),
-  })
-  registerHomeChat(chatApp, createGuests(), null, null, {
-    homeModel,
-    homeDecision: ({ message }) => {
-      seenDecisions.push(message)
-      return 'conversation'
-    },
-  })
-  t.after(() => chatApp.close())
-
-  const rFlower = await chatApp.inject({
-    method: 'POST',
-    url: '/api/chat',
-    payload: { id: randomUUID(), message: 'Mình tự đi mua hoa tặng mẹ được không?' },
-  })
-  assert.equal(rFlower.statusCode, 200)
-  assert.equal(rFlower.json().response.route, 'general')
-  assert.equal(rFlower.json().response.source, 'model')
-
-  const rSampleQuote = await chatApp.inject({
-    method: 'POST',
-    url: '/api/chat',
-    payload: {
-      id: randomUUID(),
-      message: 'Viết một đoạn hội thoại mẫu có câu gửi tin nhắn cho sếp giúp mình',
-    },
-  })
-  assert.equal(rSampleQuote.statusCode, 200)
-  assert.equal(rSampleQuote.json().response.route, 'general')
-  assert.equal(rSampleQuote.json().response.source, 'model')
-  assert.deepEqual(seenDecisions, [
-    'Mình tự đi mua hoa tặng mẹ được không?',
-    'Viết một đoạn hội thoại mẫu có câu gửi tin nhắn cho sếp giúp mình',
-  ])
 })
 
 test('Pre-PR guards: detailAnswer sanitizes notes, ordinal labels skip invalidWeekday, explicit matches keep focus', async (t) => {

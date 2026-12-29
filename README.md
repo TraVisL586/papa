@@ -28,7 +28,7 @@ corepack pnpm dev            # Starts backend + Vite dev server
 
 ```powershell
 corepack pnpm check                               # typecheck, lint, format:check, build, unit tests
-corepack pnpm test:db                             # 15 PostgreSQL 17 integration suites
+corepack pnpm test:db                             # 14 PostgreSQL 17 integration suites
 node scripts/benchmarks/run-v2-benchmarks.mjs     # 5 empirical benchmarks (JSON written outside repo)
 ```
 
