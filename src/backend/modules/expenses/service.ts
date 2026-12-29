@@ -144,6 +144,39 @@ export async function computeExpenseSummary(
   }
 }
 
+export async function emitBudgetThresholdIfNeeded(
+  client: PoolClient,
+  ownerId: string,
+  monthKey = currentMonthKey(),
+  opts: { boss?: PgBoss | null } = {},
+): Promise<boolean> {
+  const summary = await computeExpenseSummary(client, ownerId, monthKey)
+  if (summary.budgetUtilizationPct !== null && summary.budgetUtilizationPct >= 80) {
+    const level = summary.budgetUtilizationPct >= 100 ? '100' : '80'
+    await emitLifeSignal(
+      client,
+      {
+        ownerId,
+        domain: 'finance',
+        signalType: 'expense.budget_threshold',
+        entityId: summary.monthKey,
+        severity: level === '100' ? 'urgent' : 'attention',
+        dedupeKey: `expense.budget:${summary.monthKey}:${level}`,
+        payload: {
+          monthKey: summary.monthKey,
+          expenseVnd: summary.expenseVnd,
+          budgetLimitVnd: summary.budgetLimitVnd,
+          utilizationPct: summary.budgetUtilizationPct,
+          remainingBudgetVnd: summary.remainingBudgetVnd,
+        },
+      },
+      { boss: opts.boss ?? undefined, skipEnqueue: !opts.boss },
+    )
+    return true
+  }
+  return false
+}
+
 export async function logExpenseEntry(
   pool: Pool,
   ownerId: string,
@@ -186,30 +219,8 @@ export async function logExpenseEntry(
 
     let budgetSignalEmitted = false
     if (input.kind === 'expense') {
-      const summary = await computeExpenseSummary(client, ownerId, currentMonthKey())
-      if (summary.budgetUtilizationPct !== null && summary.budgetUtilizationPct >= 80) {
-        const level = summary.budgetUtilizationPct >= 100 ? '100' : '80'
-        await emitLifeSignal(
-          client,
-          {
-            ownerId,
-            domain: 'finance',
-            signalType: 'expense.budget_threshold',
-            entityId: summary.monthKey,
-            severity: level === '100' ? 'urgent' : 'attention',
-            dedupeKey: `expense.budget:${summary.monthKey}:${level}`,
-            payload: {
-              monthKey: summary.monthKey,
-              expenseVnd: summary.expenseVnd,
-              budgetLimitVnd: summary.budgetLimitVnd,
-              utilizationPct: summary.budgetUtilizationPct,
-              remainingBudgetVnd: summary.remainingBudgetVnd,
-            },
-          },
-          { boss: opts.boss ?? undefined, skipEnqueue: !opts.boss },
-        )
-        budgetSignalEmitted = true
-      }
+      const occurredMonth = currentMonthKey(entry.occurred_at)
+      budgetSignalEmitted = await emitBudgetThresholdIfNeeded(client, ownerId, occurredMonth, opts)
     }
 
     return {

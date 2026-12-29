@@ -269,6 +269,7 @@ export function registerWatchersModule(
             await runWatcherById(pool, row.owner_id, row.id, { boss }).catch(() => {})
           }
         })
+        await boss.schedule(WATCHER_POLL_QUEUE, '*/5 * * * *')
       } catch (err) {
         app.log.warn(
           { errorName: err instanceof Error ? err.name : 'Error' },

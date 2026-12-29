@@ -290,6 +290,25 @@ export function registerMcpHubModule(
           ? sealOwnerSecret(ownerId, `mcp:${existing.id}:env`, JSON.stringify(input.env))
           : null
 
+    const preset = existing.preset_id
+      ? MCP_PRESETS.find((p) => p.id === existing.preset_id)
+      : undefined
+    const nextEnabled = input.enabled ?? existing.enabled
+    const nextArgs = input.args ?? existing.args ?? []
+    const commandChanged =
+      nextCommand !== existing.command ||
+      JSON.stringify(nextArgs) !== JSON.stringify(existing.args ?? [])
+    const nextRiskAck = input.riskAcknowledged ?? existing.risk_acknowledged
+    if (preset?.requiresRiskAck && nextEnabled) {
+      if (!nextRiskAck || (commandChanged && input.riskAcknowledged !== true)) {
+        return reply.code(400).send({
+          code: 'risk-acknowledgement-required',
+          error:
+            'Preset rủi ro cao yêu cầu xác nhận riskAcknowledged: true (và xác nhận lại nếu đổi lệnh/tham số).',
+        })
+      }
+    }
+
     const {
       rows: [updated],
     } = await pool.query<McpServerRow>(
@@ -311,11 +330,11 @@ export function registerMcpHubModule(
         input.name ?? existing.name,
         nextEndpoint,
         nextCommand,
-        JSON.stringify(input.args ?? existing.args ?? []),
+        JSON.stringify(nextArgs),
         nextHeaders,
         nextEnv,
-        input.enabled ?? existing.enabled,
-        input.riskAcknowledged ?? existing.risk_acknowledged,
+        nextEnabled,
+        nextRiskAck,
       ],
     )
     return { server: toPublicServer(updated) }

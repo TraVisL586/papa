@@ -359,11 +359,18 @@ $n.Dispose()
 
 export async function openSafeTarget(target) {
   const value = String(target ?? '').trim()
-  if (!/^https:\/\//i.test(value)) {
+  let parsed
+  try {
+    parsed = new URL(value)
+  } catch {
+    throw new Error('Invalid target URL.')
+  }
+  if (parsed.protocol !== 'https:') {
     throw new Error('Only https:// targets are permitted via os_open_target for safety.')
   }
+  const normalized = parsed.toString()
   if (process.platform === 'win32') {
-    const b64 = Buffer.from(value, 'utf8').toString('base64')
+    const b64 = Buffer.from(normalized, 'utf8').toString('base64')
     const script = `
 $u = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}'))
 Start-Process $u
@@ -371,5 +378,5 @@ Start-Process $u
 `
     return runPowerShellJson(script)
   }
-  return { supported: false, ok: false, target: value }
+  return { supported: false, ok: false, target: normalized }
 }

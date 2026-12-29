@@ -85,6 +85,38 @@ try {
   assert.equal(unacked.json().code, 'risk-ack-required')
   const cookie = unacked.headers['set-cookie']?.toString().split(';')[0]
 
+  // 3b. PATCH must refuse clearing riskAcknowledged on high-risk preset while enabled
+  const zaloAdded = await app.inject({
+    method: 'POST',
+    url: '/api/mcp/servers',
+    headers: cookie ? { cookie } : {},
+    payload: {
+      slug: 'zalo-local-stdio',
+      name: 'Zalo Local',
+      presetId: 'zalo-local-stdio',
+      transport: 'stdio',
+      command: 'node',
+      args: ['dummy.js'],
+      enabled: true,
+      riskAcknowledged: true,
+    },
+  })
+  assert.equal(zaloAdded.statusCode, 201)
+  const zaloId = zaloAdded.json().server.id
+  const clearAck = await app.inject({
+    method: 'PATCH',
+    url: `/api/mcp/servers/${zaloId}`,
+    headers: cookie ? { cookie } : {},
+    payload: { riskAcknowledged: false },
+  })
+  assert.equal(clearAck.statusCode, 400)
+  assert.equal(clearAck.json().code, 'risk-acknowledgement-required')
+  await app.inject({
+    method: 'DELETE',
+    url: `/api/mcp/servers/${zaloId}`,
+    headers: cookie ? { cookie } : {},
+  })
+
   // 4. Reject disallowed stdio executable
   const blockedCmd = await app.inject({
     method: 'POST',

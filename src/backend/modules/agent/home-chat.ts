@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { ToolLoopAgent, stepCountIs } from 'ai'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Pool } from 'pg'
+import type { PgBoss } from 'pg-boss'
 import { z } from 'zod'
 import { GenerativeWidgetSchema, type GenerativeWidget } from '../../../shared/generative-ui.ts'
+import { redactSecrets } from '../byok/crypto.ts'
 import { ByokError, resolveModelForOwner } from '../byok/providers.ts'
 import { modelFromEnvironment } from './harness/ai-provider.ts'
 import {
@@ -47,6 +49,7 @@ export function registerUnifiedHomeChat(
   resolveOwnerId: (request: FastifyRequest, reply: FastifyReply) => string,
   pool: Pool | null,
   options: {
+    boss?: PgBoss | null
     appointments?: {
       listUpcoming?: (ownerId: string) => Promise<unknown[]>
     }
@@ -119,7 +122,9 @@ export function registerUnifiedHomeChat(
     }
 
     const abortController = new AbortController()
-    request.raw.on('close', () => abortController.abort())
+    reply.raw.on('close', () => {
+      if (!reply.raw.writableEnded) abortController.abort()
+    })
 
     const history = input.resetContext
       ? []
@@ -162,6 +167,7 @@ export function registerUnifiedHomeChat(
 
     const tools = createUnifiedCoreTools({
       pool,
+      boss: options.boss ?? null,
       ownerId,
       signal: abortController.signal,
       emitWidget,
@@ -207,22 +213,28 @@ export function registerUnifiedHomeChat(
           usedModel = resolved.fallback.modelId
           answer = await runWithModel(resolved.fallback.model)
         } catch (fallbackErr) {
-          const msg = fallbackErr instanceof Error ? fallbackErr.message : 'Model error'
+          const msg = redactSecrets(
+            fallbackErr instanceof Error ? fallbackErr.message : 'Model error',
+            [],
+          ).slice(0, 200)
           if (wantsNdjson) {
-            writeLine?.({ type: 'error', turnId, message: msg.slice(0, 200) })
+            writeLine?.({ type: 'error', turnId, message: msg })
             reply.raw.end()
             return
           }
-          return reply.code(502).send({ code: 'model-failed', error: msg.slice(0, 200) })
+          return reply.code(502).send({ code: 'model-failed', error: msg })
         }
       } else {
-        const msg = primaryErr instanceof Error ? primaryErr.message : 'Model error'
+        const msg = redactSecrets(
+          primaryErr instanceof Error ? primaryErr.message : 'Model error',
+          [],
+        ).slice(0, 200)
         if (wantsNdjson) {
-          writeLine?.({ type: 'error', turnId, message: msg.slice(0, 200) })
+          writeLine?.({ type: 'error', turnId, message: msg })
           reply.raw.end()
           return
         }
-        return reply.code(502).send({ code: 'model-failed', error: msg.slice(0, 200) })
+        return reply.code(502).send({ code: 'model-failed', error: msg })
       }
     }
 

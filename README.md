@@ -32,4 +32,10 @@ corepack pnpm test:db                             # 15 PostgreSQL 17 integration
 node scripts/benchmarks/run-v2-benchmarks.mjs     # 5 empirical benchmarks (JSON written outside repo)
 ```
 
+## Environment Variables (v2 Highlights)
+
+- `PAPA_ENCRYPTION_KEY`: 32-byte base64url key for AES-256-GCM encryption of BYOK API keys and MCP credentials (required in production).
+- `PAPA_ALLOW_LOCAL_STDIO_MCP`: Set `1` only on single-user trusted self-hosted production installs to permit local `stdio` MCP servers (enabled by default outside production).
+- `PAPA_ALLOW_LOOPBACK_ENDPOINTS`: Set `1` only on self-hosted production installs connecting to loopback endpoints such as local Ollama or local HTTP MCP servers (disabled by default in production).
+
 See [docs/architecture/desktop-os-architecture.md](docs/architecture/desktop-os-architecture.md) for the Skydive-style OS Companion, Tauri 2, and Electron architecture evaluation.

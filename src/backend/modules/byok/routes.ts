@@ -187,7 +187,9 @@ export function registerByokModule(
             : input.baseUrl?.trim()
               ? validateSafeEndpointUrl(input.baseUrl, {
                   allowLoopback:
-                    existing.provider === 'ollama' || existing.provider === 'openai_compatible',
+                    (existing.provider === 'ollama' || existing.provider === 'openai_compatible') &&
+                    (process.env.NODE_ENV !== 'production' ||
+                      process.env.PAPA_ALLOW_LOOPBACK_ENDPOINTS === '1'),
                 })
               : null
 
@@ -195,6 +197,14 @@ export function registerByokModule(
           input.apiKey === undefined
             ? { ciphertext: existing.api_key_ciphertext, keyHint: existing.key_hint }
             : prepareSecretForStorage(ownerId, id, input.apiKey)
+        const meta = PROVIDER_CATALOG.find((entry) => entry.id === existing.provider)
+        if (meta?.requiresKey && !nextSecret.ciphertext) {
+          throw new ByokError(
+            400,
+            'missing-api-key',
+            `Provider ${meta.label} yêu cầu API key, không thể để trống.`,
+          )
+        }
 
         const nextPrimary = input.isPrimary ?? existing.is_primary
         const nextFallback = nextPrimary ? false : (input.isFallback ?? existing.is_fallback)
@@ -285,9 +295,17 @@ export function registerByokModule(
     )
     if (!row) return reply.code(404).send({ code: 'not-found' })
 
-    const apiKey = row.api_key_ciphertext
-      ? unsealOwnerSecret(ownerId, `byok:${row.id}`, row.api_key_ciphertext)
-      : null
+    let apiKey: string | null = null
+    if (row.api_key_ciphertext) {
+      try {
+        apiKey = unsealOwnerSecret(ownerId, `byok:${row.id}`, row.api_key_ciphertext)
+      } catch {
+        return reply.code(422).send({
+          code: 'secret-unseal-failed',
+          error: 'Không giải mã được API key (khóa mã hóa đã đổi). Vui lòng nhập lại key.',
+        })
+      }
+    }
     const result = await verifyProviderConnection({
       provider: row.provider,
       model: row.default_model,

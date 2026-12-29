@@ -91,10 +91,7 @@ export function DuetWorkspace({
               flexDirection: 'column',
             }}
           >
-            <LivingBriefing
-              onBriefingChange={onBriefingChange}
-              onSelectCanvas={switchCanvas as never}
-            />
+            <LivingBriefing onBriefingChange={onBriefingChange} onSelectCanvas={switchCanvas} />
             <div
               style={{
                 flex: '1 0 auto',

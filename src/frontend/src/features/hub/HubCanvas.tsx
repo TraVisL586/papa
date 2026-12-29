@@ -43,6 +43,13 @@ type McpPreset = {
     secret: boolean
     placeholder?: string
   }[]
+  headerKeys?: {
+    key: string
+    label: string
+    required: boolean
+    secret: boolean
+    placeholder?: string
+  }[]
   sourceRepo: string
   provenanceLabel: string
   requiresRiskAck: boolean
@@ -86,6 +93,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
   const [selectedPreset, setSelectedPreset] = useState<McpPreset | null>(null)
   const [riskAck, setRiskAck] = useState(false)
   const [presetEnv, setPresetEnv] = useState<Record<string, string>>({})
+  const [presetHeaders, setPresetHeaders] = useState<Record<string, string>>({})
   const [presetEndpoint, setPresetEndpoint] = useState('')
   const [presetArgsText, setPresetArgsText] = useState('')
 
@@ -198,6 +206,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
     setSelectedPreset(preset)
     setRiskAck(false)
     setPresetEnv({})
+    setPresetHeaders({})
     setPresetEndpoint(preset.defaultEndpointUrl ?? '')
     setPresetArgsText((preset.defaultArgs ?? []).join('\n'))
     setError('')
@@ -227,6 +236,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                 .filter(Boolean)
             : [],
         env: Object.keys(presetEnv).length ? presetEnv : undefined,
+        headers: Object.keys(presetHeaders).length ? presetHeaders : undefined,
         enabled: true,
         riskAcknowledged: riskAck,
       }
@@ -562,6 +572,22 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                       value={presetEnv[ek.key] ?? ''}
                       onChange={(e) =>
                         setPresetEnv((prev) => ({ ...prev, [ek.key]: e.target.value }))
+                      }
+                    />
+                  </label>
+                ))}
+                {(selectedPreset.headerKeys ?? []).map((hk) => (
+                  <label key={hk.key} style={{ display: 'grid', gap: '4px', fontSize: '0.84rem' }}>
+                    <span>
+                      {hk.label} {hk.required ? '*' : ''}
+                    </span>
+                    <input
+                      type={hk.secret ? 'password' : 'text'}
+                      required={hk.required}
+                      placeholder={hk.placeholder}
+                      value={presetHeaders[hk.key] ?? ''}
+                      onChange={(e) =>
+                        setPresetHeaders((prev) => ({ ...prev, [hk.key]: e.target.value }))
                       }
                     />
                   </label>

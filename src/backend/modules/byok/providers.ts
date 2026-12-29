@@ -1,3 +1,5 @@
+import { lookup as dnsLookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
@@ -111,30 +113,85 @@ const BLOCKED_HOSTS = new Set([
   '::',
 ])
 
-function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  return host === '127.0.0.1' || host === 'localhost' || host === '::1'
+export function defaultAllowLoopback(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV !== 'production' || env.PAPA_ALLOW_LOOPBACK_ENDPOINTS === '1'
 }
 
-function isPrivateNonLoopbackIp(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  if (/^10\./.test(host)) return true
-  if (/^192\.168\./.test(host)) return true
-  if (/^169\.254\./.test(host)) return true
-  const m172 = /^172\.(\d+)\./.exec(host)
-  if (m172) {
-    const second = Number(m172[1])
-    if (second >= 16 && second <= 31) return true
+function parseIpv4Bytes(ip: string): number[] | null {
+  const parts = ip.split('.')
+  if (parts.length !== 4) return null
+  const bytes: number[] = []
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return null
+    const num = Number(part)
+    if (num < 0 || num > 255) return null
+    bytes.push(num)
   }
+  return bytes
+}
+
+function expandIpv6MappedIpv4(ip: string): string | null {
+  const lower = ip.toLowerCase()
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
+  if (dotted) return dotted[1]
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower)
+  if (hex) {
+    const hi = parseInt(hex[1], 16)
+    const lo = parseInt(hex[2], 16)
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`
+  }
+  return null
+}
+
+function isLoopbackIpOrHost(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '')
+  if (host === 'localhost' || host === '::1') return true
+  const mapped = expandIpv6MappedIpv4(host)
+  const ipv4 = parseIpv4Bytes(mapped ?? host)
+  return Boolean(ipv4 && ipv4[0] === 127)
+}
+
+function isBlockedIpAddress(rawIp: string, allowLoopback: boolean): boolean {
+  const host = rawIp.toLowerCase().replace(/^\[|\]$/g, '')
+  const mapped = expandIpv6MappedIpv4(host)
+  const candidate = mapped ?? host
+  const family = isIP(candidate)
+
+  if (family === 4) {
+    const b = parseIpv4Bytes(candidate)
+    if (!b) return true
+    const [a, c] = b
+    if (a === 0) return true // 0.0.0.0/8
+    if (a === 10) return true // 10.0.0.0/8
+    if (a === 100 && c >= 64 && c <= 127) return true // 100.64.0.0/10 CGNAT
+    if (a === 127) return !allowLoopback // 127.0.0.0/8 loopback
+    if (a === 169 && c === 254) return true // 169.254.0.0/16 link-local / metadata
+    if (a === 172 && c >= 16 && c <= 31) return true // 172.16.0.0/12
+    if (a === 192 && c === 0 && b[2] === 0) return true // 192.0.0.0/24
+    if (a === 192 && c === 168) return true // 192.168.0.0/16
+    if (a === 198 && (c === 18 || c === 19)) return true // 198.18.0.0/15
+    if (a >= 224) return true // multicast / reserved
+    return false
+  }
+
+  if (family === 6) {
+    if (host === '::') return true
+    if (host === '::1') return !allowLoopback
+    if (/^f[cd][0-9a-f]{2}:/.test(host) || /^f[cd][0-9a-f]{2}$/.test(host)) return true // fc00::/7 ULA
+    if (/^fe[89ab][0-9a-f]:/.test(host)) return true // fe80::/10 link-local
+    if (/^ff[0-9a-f]{2}:/.test(host)) return true // multicast
+    return false
+  }
+
   return false
 }
 
-/** Validate external/local HTTP(S) URLs for BYOK custom endpoints and MCP HTTP/SSE servers. */
+/** Validate external/local HTTP(S) URLs for BYOK custom endpoints, MCP servers, and ICS feeds. */
 export function validateSafeEndpointUrl(
   rawUrl: string,
   opts: { allowLoopback?: boolean; allowHttpPublic?: boolean } = {},
 ): string {
-  const allowLoopback = opts.allowLoopback ?? true
+  const allowLoopback = opts.allowLoopback ?? defaultAllowLoopback()
   let parsed: URL
   try {
     parsed = new URL(rawUrl.trim())
@@ -145,14 +202,16 @@ export function validateSafeEndpointUrl(
     throw new ByokError(400, 'invalid-url', 'Chỉ hỗ trợ giao thức http:// hoặc https://.')
   }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  if (BLOCKED_HOSTS.has(host) || isPrivateNonLoopbackIp(host)) {
-    throw new ByokError(
-      400,
-      'ssrf-blocked',
-      'Endpoint này thuộc dải địa chỉ nội bộ hoặc metadata bị chặn để đảm bảo an toàn.',
-    )
+  if (BLOCKED_HOSTS.has(host) || host.endsWith('.internal') || host.endsWith('.local')) {
+    if (!(host.endsWith('.local') && allowLoopback)) {
+      throw new ByokError(
+        400,
+        'ssrf-blocked',
+        'Endpoint này thuộc dải địa chỉ nội bộ hoặc metadata bị chặn để đảm bảo an toàn.',
+      )
+    }
   }
-  const loopback = isLoopbackHost(host)
+  const loopback = isLoopbackIpOrHost(host)
   if (loopback && !allowLoopback) {
     throw new ByokError(
       400,
@@ -160,10 +219,75 @@ export function validateSafeEndpointUrl(
       'Không cho phép gọi loopback trong môi trường này.',
     )
   }
+  if (isIP(host) && isBlockedIpAddress(host, allowLoopback)) {
+    throw new ByokError(
+      400,
+      'ssrf-blocked',
+      'Endpoint này thuộc dải địa chỉ nội bộ hoặc metadata bị chặn để đảm bảo an toàn.',
+    )
+  }
   if (!loopback && parsed.protocol === 'http:' && !opts.allowHttpPublic) {
     throw new ByokError(400, 'https-required', 'Endpoint bên ngoài phải dùng https://.')
   }
   return parsed.toString().replace(/\/$/, '')
+}
+
+export async function assertSafeResolvedHost(
+  urlStr: string,
+  opts: { allowLoopback?: boolean } = {},
+): Promise<void> {
+  const allowLoopback = opts.allowLoopback ?? defaultAllowLoopback()
+  const parsed = new URL(urlStr)
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (host === 'localhost') {
+    if (!allowLoopback) {
+      throw new ByokError(400, 'loopback-blocked', 'Không cho phép gọi loopback.')
+    }
+    return
+  }
+  if (isIP(host)) {
+    if (isBlockedIpAddress(host, allowLoopback)) {
+      throw new ByokError(400, 'ssrf-blocked', 'Địa chỉ IP nội bộ hoặc metadata bị chặn.')
+    }
+    return
+  }
+  const records = await dnsLookup(host, { all: true })
+  if (!records.length) {
+    throw new ByokError(400, 'dns-lookup-failed', 'Không phân giải được tên miền endpoint.')
+  }
+  for (const record of records) {
+    if (isBlockedIpAddress(record.address, allowLoopback)) {
+      throw new ByokError(
+        400,
+        'ssrf-blocked',
+        'Tên miền trỏ về địa chỉ nội bộ hoặc metadata bị chặn.',
+      )
+    }
+  }
+}
+
+export async function safeFetch(
+  rawUrl: string,
+  init: RequestInit = {},
+  opts: { allowLoopback?: boolean; allowHttpPublic?: boolean; maxRedirects?: number } = {},
+): Promise<Response> {
+  const maxRedirects = opts.maxRedirects ?? 3
+  let currentUrl = validateSafeEndpointUrl(rawUrl, opts)
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    await assertSafeResolvedHost(currentUrl, opts)
+    const response = await fetch(currentUrl, { ...init, redirect: 'manual' })
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location')
+      await response.body?.cancel()
+      if (!location || hop === maxRedirects) {
+        throw new ByokError(400, 'redirect-blocked', 'Quá nhiều chuyển hướng hoặc thiếu Location.')
+      }
+      currentUrl = validateSafeEndpointUrl(new URL(location, currentUrl).toString(), opts)
+      continue
+    }
+    return response
+  }
+  throw new ByokError(400, 'redirect-blocked', 'Chuyển hướng bị chặn.')
 }
 
 export const CreateByokProviderSchema = z
@@ -290,7 +414,7 @@ export function buildLanguageModel(input: BuildModelInput): LanguageModel {
 
   if (input.provider === 'ollama') {
     const baseURL = input.baseUrl
-      ? validateSafeEndpointUrl(input.baseUrl, { allowLoopback: true })
+      ? validateSafeEndpointUrl(input.baseUrl, { allowLoopback: defaultAllowLoopback() })
       : 'http://127.0.0.1:11434/v1'
     return createOpenAI({ baseURL, apiKey: input.apiKey?.trim() || 'ollama' }).chat(model)
   }
@@ -303,7 +427,9 @@ export function buildLanguageModel(input: BuildModelInput): LanguageModel {
         'Base URL is required for openai_compatible provider',
       )
     }
-    const baseURL = validateSafeEndpointUrl(input.baseUrl, { allowLoopback: true })
+    const baseURL = validateSafeEndpointUrl(input.baseUrl, {
+      allowLoopback: defaultAllowLoopback(),
+    })
     return createOpenAI({ baseURL, apiKey: input.apiKey?.trim() || 'local' }).chat(model)
   }
 
@@ -358,20 +484,38 @@ export async function resolveModelForOwner(
        LIMIT 4`,
       [ownerId],
     )
-    const primary = rows.find((r) => r.is_primary) ?? rows[0]
-    if (primary) {
-      const apiKey = primary.api_key_ciphertext
-        ? unsealOwnerSecret(ownerId, `byok:${primary.id}`, primary.api_key_ciphertext, env)
-        : null
-      const modelId =
-        capability === 'fast' && primary.fast_model ? primary.fast_model : primary.default_model
-      const model = buildLanguageModel({
-        provider: primary.provider,
-        model: modelId,
-        apiKey,
-        baseUrl: primary.base_url,
-      })
-
+    const candidates = [
+      ...(rows.find((r) => r.is_primary) ? [rows.find((r) => r.is_primary)!] : []),
+      ...rows.filter((r) => !r.is_primary),
+    ]
+    let resolvedPrimary: {
+      row: ByokProviderRow
+      model: LanguageModel
+      modelId: string
+    } | null = null
+    for (const candidate of candidates) {
+      try {
+        const apiKey = candidate.api_key_ciphertext
+          ? unsealOwnerSecret(ownerId, `byok:${candidate.id}`, candidate.api_key_ciphertext, env)
+          : null
+        const modelId =
+          capability === 'fast' && candidate.fast_model
+            ? candidate.fast_model
+            : candidate.default_model
+        const model = buildLanguageModel({
+          provider: candidate.provider,
+          model: modelId,
+          apiKey,
+          baseUrl: candidate.base_url,
+        })
+        resolvedPrimary = { row: candidate, model, modelId }
+        break
+      } catch {
+        continue
+      }
+    }
+    if (resolvedPrimary) {
+      const primary = resolvedPrimary.row
       const fallbackRow =
         rows.find((r) => r.id !== primary.id && r.is_fallback) ??
         rows.find((r) => r.id !== primary.id)
@@ -406,9 +550,9 @@ export async function resolveModelForOwner(
       }
 
       return {
-        model,
+        model: resolvedPrimary.model,
         provider: primary.provider,
-        modelId,
+        modelId: resolvedPrimary.modelId,
         source: 'byok',
         ...(fallback ? { fallback } : {}),
       }
@@ -506,6 +650,10 @@ export async function verifyProviderConnection(
         signal: combined,
       })
     } else {
+      const allowLoopback =
+        input.provider === 'ollama' || input.provider === 'openai_compatible'
+          ? defaultAllowLoopback()
+          : false
       const base =
         input.provider === 'openrouter'
           ? input.baseUrl
@@ -513,14 +661,18 @@ export async function verifyProviderConnection(
             : 'https://openrouter.ai/api/v1'
           : input.provider === 'ollama'
             ? input.baseUrl
-              ? validateSafeEndpointUrl(input.baseUrl, { allowLoopback: true })
+              ? validateSafeEndpointUrl(input.baseUrl, { allowLoopback })
               : 'http://127.0.0.1:11434/v1'
-            : validateSafeEndpointUrl(input.baseUrl ?? '', { allowLoopback: true })
+            : validateSafeEndpointUrl(input.baseUrl ?? '', { allowLoopback })
 
-      response = await fetch(`${base}/models`, {
-        headers: input.apiKey ? { authorization: `Bearer ${input.apiKey}` } : {},
-        signal: combined,
-      })
+      response = await safeFetch(
+        `${base}/models`,
+        {
+          headers: input.apiKey ? { authorization: `Bearer ${input.apiKey}` } : {},
+          signal: combined,
+        },
+        { allowLoopback },
+      )
     }
 
     const latencyMs = Math.max(1, Math.round(performance.now() - startedAt))

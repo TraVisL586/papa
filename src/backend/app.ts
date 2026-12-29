@@ -55,10 +55,8 @@ export function buildApp(options: BuildAppOptions = {}) {
   const auth = createAuth({
     ...options.auth,
     demoMode,
-    onMemoryDisabled: async (ownerId: string) => {
-      const db = (pool ?? notifications?.pool) as Pool | undefined
-      if (!db) throw new Error('Database unavailable for memory purge')
-      await purgeMemoryDerivedData(db, ownerId)
+    onMemoryDisabled: async (ownerId: string, client) => {
+      await purgeMemoryDerivedData(client, ownerId)
     },
   })
 
@@ -138,7 +136,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   registerPersonalProfile(app, guest, pool, undefined, { includeLearnedRoute: false })
   registerLearnedPreferences(app, guest, pool, sharedRepo, undefined)
 
-  registerUnifiedHomeChat(app, guest, pool)
+  registerUnifiedHomeChat(app, guest, pool, { boss })
 
   app.get('/api/health', async () => ({ status: 'ok', version: '2.0.0' }))
   app.get('/favicon.ico', async (_request, reply) => {

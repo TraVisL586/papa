@@ -16,6 +16,13 @@ export type McpPreset = {
     secret: boolean
     placeholder?: string
   }[]
+  headerKeys?: readonly {
+    key: string
+    label: string
+    required: boolean
+    secret: boolean
+    placeholder?: string
+  }[]
   sourceRepo: string
   provenanceLabel: 'Local OS' | 'Open Source' | 'Official API' | 'Community (Self-Risk)'
   requiresRiskAck: boolean
@@ -206,8 +213,15 @@ export const MCP_PRESETS: readonly McpPreset[] = [
       'Manage tasks, projects, labels, and due dates via Vikunja native MCP (v2.7+) or community wrapper.',
     transport: 'streamable_http',
     defaultEndpointUrl: 'https://your-vikunja.example/api/v1/mcp',
-    envKeys: [
-      { key: 'AUTHORIZATION', label: 'Bearer Token header value', required: true, secret: true },
+    envKeys: [],
+    headerKeys: [
+      {
+        key: 'Authorization',
+        label: 'Authorization Header (Bearer <token>)',
+        required: true,
+        secret: true,
+        placeholder: 'Bearer tk_...',
+      },
     ],
     sourceRepo: 'go-vikunja/vikunja',
     provenanceLabel: 'Open Source',
@@ -330,8 +344,15 @@ export const MCP_PRESETS: readonly McpPreset[] = [
       'Read sensors and toggle home lights/automations with L3 locks on destructive/security actions.',
     transport: 'streamable_http',
     defaultEndpointUrl: 'https://your-ha.example/mcp_server/sse',
-    envKeys: [
-      { key: 'AUTHORIZATION', label: 'Bearer Long-Lived Token', required: true, secret: true },
+    envKeys: [],
+    headerKeys: [
+      {
+        key: 'Authorization',
+        label: 'Authorization Header (Bearer <token>)',
+        required: true,
+        secret: true,
+        placeholder: 'Bearer eyJ...',
+      },
     ],
     sourceRepo: 'home-assistant/core',
     provenanceLabel: 'Open Source',

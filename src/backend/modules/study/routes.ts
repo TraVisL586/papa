@@ -60,6 +60,7 @@ export function registerStudyModule(
             await syncRemoteIcsFeed(pool, row.owner_id, row.id, { boss }).catch(() => {})
           }
         })
+        await boss.schedule(STUDY_SYNC_QUEUE, '*/15 * * * *')
       } catch (err) {
         app.log.warn(
           { errorName: err instanceof Error ? err.name : 'Error' },
@@ -120,12 +121,18 @@ export function registerStudyModule(
       const syncResult = await syncRemoteIcsFeed(pool, ownerId, id, { boss })
       const {
         rows: [refreshed],
-      } = await pool.query<StudyFeedRow>('SELECT * FROM study_ics_feeds WHERE id = $1::uuid', [id])
+      } = await pool.query<StudyFeedRow>(
+        'SELECT * FROM study_ics_feeds WHERE id = $1::uuid AND owner_id = $2',
+        [id, ownerId],
+      )
       return reply.code(201).send({ feed: mapFeedRow(refreshed), ...syncResult })
     } catch {
       const {
         rows: [refreshed],
-      } = await pool.query<StudyFeedRow>('SELECT * FROM study_ics_feeds WHERE id = $1::uuid', [id])
+      } = await pool.query<StudyFeedRow>(
+        'SELECT * FROM study_ics_feeds WHERE id = $1::uuid AND owner_id = $2',
+        [id, ownerId],
+      )
       return reply.code(201).send({
         feed: mapFeedRow(refreshed),
         upserted: 0,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
   ACTION_CLASS_CATALOG,
@@ -25,7 +26,18 @@ import {
   DEFAULT_POLICY_SENTINEL,
   recordAttentionDecision,
 } from './attention-gate.ts'
-import { isUuid, notifyOwnerEvent, type DbQueryable } from './signal-bus.ts'
+import { emitLifeSignal, isUuid, notifyOwnerEvent, type DbQueryable } from './signal-bus.ts'
+
+const inFlightMcpActions = new Set<string>()
+
+function isMcpActionClass(actionClass: string): boolean {
+  return (
+    actionClass === 'mcp_l1_action' ||
+    actionClass === 'mcp_l3_tool_call' ||
+    actionClass === 'os_external_action' ||
+    actionClass.startsWith('mcp_l3:')
+  )
+}
 
 export class AutonomyError extends Error {
   statusCode: number
@@ -630,40 +642,108 @@ async function applyActionSideEffect(
   } else if (row.action_class === 'calendar_external_write') {
     const authoritative = row.forward_payload ?? {}
     const caseId = typeof authoritative.caseId === 'string' ? authoritative.caseId : null
+    const eventTitle =
+      typeof authoritative.eventTitle === 'string' ? authoritative.eventTitle.trim() : ''
     const proposedStartAt =
       typeof authoritative.proposedStartAt === 'string' ? authoritative.proposedStartAt : null
+    const proposedEndAt =
+      typeof authoritative.proposedEndAt === 'string' ? authoritative.proposedEndAt : null
+    const location =
+      typeof authoritative.location === 'string' ? authoritative.location.trim() : undefined
     const expectedVersion =
       typeof authoritative.expectedVersion === 'number' &&
       Number.isInteger(authoritative.expectedVersion) &&
       authoritative.expectedVersion >= 0
         ? authoritative.expectedVersion
         : null
+
     if (isUuid(caseId) && proposedStartAt) {
+      const patch: Record<string, unknown> = { startAt: proposedStartAt }
+      if (proposedEndAt) patch.endAt = proposedEndAt
+      if (eventTitle) patch.title = eventTitle
+      if (location !== undefined) patch.location = location
       const result =
         expectedVersion !== null
           ? await client.query(
               `UPDATE appointment_cases
-               SET event = jsonb_set(event, '{startAt}', to_jsonb($3::text), true),
+               SET event = event || $3::jsonb,
                    version = version + 1,
                    updated_at = now()
                WHERE id = $1::uuid AND recipient = $2::uuid AND version = $4`,
-              [caseId, ownerId, proposedStartAt, expectedVersion],
+              [caseId, ownerId, JSON.stringify(patch), expectedVersion],
             )
           : await client.query(
               `UPDATE appointment_cases
-               SET event = jsonb_set(event, '{startAt}', to_jsonb($3::text), true),
+               SET event = event || $3::jsonb,
                    version = version + 1,
                    updated_at = now()
                WHERE id = $1::uuid AND recipient = $2::uuid`,
-              [caseId, ownerId, proposedStartAt],
+              [caseId, ownerId, JSON.stringify(patch)],
             )
-      if (expectedVersion !== null && !result.rowCount) {
+      if (!result.rowCount) {
         throw new AutonomyError(
-          409,
-          'calendar-version-conflict',
-          'Cuộc hẹn đã thay đổi trước khi áp dụng. Vui lòng xem lại thẻ mới nhất.',
+          expectedVersion !== null ? 409 : 404,
+          expectedVersion !== null ? 'calendar-version-conflict' : 'calendar-event-not-found',
+          expectedVersion !== null
+            ? 'Cuộc hẹn đã thay đổi trước khi áp dụng. Vui lòng xem lại thẻ mới nhất.'
+            : 'Không tìm thấy cuộc hẹn cần cập nhật.',
         )
       }
+      await emitLifeSignal(
+        client,
+        {
+          ownerId,
+          domain: 'personal',
+          signalType: 'calendar.updated',
+          entityId: caseId,
+          dedupeKey: `calendar.updated:${caseId}:${Date.now()}`,
+          payload: { caseId, updatedFields: Object.keys(patch) },
+        },
+        { skipEnqueue: true },
+      )
+    } else if (eventTitle && proposedStartAt && proposedEndAt && isUuid(ownerId)) {
+      const newCaseId = randomUUID()
+      const newEvent = {
+        id: newCaseId,
+        title: eventTitle,
+        status: location ? 'in-person' : 'online',
+        location: location ?? '',
+        startAt: proposedStartAt,
+        endAt: proposedEndAt,
+        source: 'sample',
+        practice: true,
+        organizedHere: true,
+        etag: 'practice-v1',
+      }
+      await client.query(
+        `INSERT INTO appointment_cases (id, recipient, source, event_ref, event, version)
+         VALUES ($1::uuid, $2::uuid, 'sample', $3, $4::jsonb, 1)`,
+        [newCaseId, ownerId, `practice:${newCaseId}`, JSON.stringify(newEvent)],
+      )
+      await emitLifeSignal(
+        client,
+        {
+          ownerId,
+          domain: 'personal',
+          signalType: 'calendar.created',
+          entityId: newCaseId,
+          dedupeKey: `calendar.created:${newCaseId}`,
+          payload: { caseId: newCaseId, title: eventTitle, startAt: proposedStartAt },
+        },
+        { skipEnqueue: true },
+      )
+      return {
+        ...existingUndo,
+        actionClass: row.action_class,
+        caseId: newCaseId,
+        appliedAt: new Date().toISOString(),
+      }
+    } else {
+      throw new AutonomyError(
+        422,
+        'calendar-payload-incomplete',
+        'Đề xuất ghi lịch thiếu caseId hoặc đủ eventTitle/startAt/endAt nên chưa thể thực thi.',
+      )
     }
   }
 
@@ -842,6 +922,115 @@ export async function approveAction(
   id: string,
   opts: { edited?: boolean; payload?: Record<string, unknown>; confirm?: boolean } = {},
 ): Promise<{ action: ActionLedgerItem; idempotent: boolean; promotionOffered: boolean }> {
+  // Phase 1: check whether this is an MCP/OS action so external I/O never runs inside a DB FOR UPDATE transaction.
+  const precheck = await transaction(pool, async (client: PoolClient) => {
+    const {
+      rows: [row],
+    } = await client.query<ActionLedgerRow>(
+      `SELECT id, owner_id, signal_id, action_class, tier, status, risk_level, title, summary,
+         why_now, source_label, target_route, forward_payload, undo_payload, undo_expires_at,
+         executed_at, undone_at, created_at, updated_at
+       FROM proactive_action_ledger
+       WHERE id = $1::uuid AND owner_id = $2`,
+      [id, ownerId],
+    )
+    if (!row) {
+      throw new AutonomyError(404, 'action-not-found', 'Không tìm thấy đề xuất hành động.')
+    }
+    if (row.status === 'applied') {
+      return { done: true as const, action: mapActionRow(row) }
+    }
+    if (row.status !== 'prepared') {
+      throw new AutonomyError(
+        409,
+        'action-not-prepared',
+        `Hành động đang ở trạng thái "${row.status}" nên không thể duyệt.`,
+      )
+    }
+    const isL3 = row.tier === 'L3' || isHardLockedAction(row.action_class)
+    if (isL3 && opts.confirm !== true) {
+      throw new AutonomyError(
+        400,
+        'l3-confirmation-required',
+        'Hành động mức L3 yêu cầu xác nhận trực tiếp (confirm: true).',
+      )
+    }
+    if (!isMcpActionClass(row.action_class)) {
+      return { done: false as const, isMcp: false as const, isL3 }
+    }
+    const authoritative = row.forward_payload ?? {}
+    const serverId = typeof authoritative.serverId === 'string' ? authoritative.serverId : null
+    const toolName = typeof authoritative.toolName === 'string' ? authoritative.toolName : null
+    const args =
+      authoritative.arguments &&
+      typeof authoritative.arguments === 'object' &&
+      !Array.isArray(authoritative.arguments)
+        ? (authoritative.arguments as Record<string, unknown>)
+        : {}
+    if (!serverId || !toolName) {
+      throw new AutonomyError(
+        400,
+        'mcp-payload-incomplete',
+        'Đề xuất công cụ MCP thiếu serverId hoặc toolName.',
+      )
+    }
+    return {
+      done: false as const,
+      isMcp: true as const,
+      isL3,
+      actionClass: row.action_class,
+      existingUndo:
+        row.undo_payload && typeof row.undo_payload === 'object' ? row.undo_payload : {},
+      serverId,
+      toolName,
+      args,
+    }
+  })
+
+  if (precheck.done) {
+    return { action: precheck.action, idempotent: true, promotionOffered: false }
+  }
+
+  let mcpUndoPayload: Record<string, unknown> | null = null
+  if (precheck.isMcp) {
+    const flightKey = `${ownerId}:${id}`
+    if (inFlightMcpActions.has(flightKey)) {
+      throw new AutonomyError(
+        409,
+        'action-in-flight',
+        'Hành động MCP này đang được thực thi, vui lòng chờ hoàn tất.',
+      )
+    }
+    inFlightMcpActions.add(flightKey)
+    try {
+      const execution = await executeMcpTool(
+        pool,
+        ownerId,
+        precheck.serverId,
+        precheck.toolName,
+        precheck.args,
+        AbortSignal.timeout(20_000),
+      )
+      if (execution.isError) {
+        throw new AutonomyError(
+          502,
+          'mcp-execution-error',
+          `Công cụ MCP "${precheck.toolName}" trả lỗi khi thực thi.`,
+        )
+      }
+      mcpUndoPayload = {
+        ...precheck.existingUndo,
+        actionClass: precheck.actionClass,
+        serverId: precheck.serverId,
+        toolName: precheck.toolName,
+        executionResult: execution.content,
+        appliedAt: new Date().toISOString(),
+      }
+    } finally {
+      inFlightMcpActions.delete(flightKey)
+    }
+  }
+
   return transaction(pool, async (client: PoolClient) => {
     const {
       rows: [row],
@@ -877,7 +1066,8 @@ export async function approveAction(
       )
     }
 
-    const undoPayload = await applyActionSideEffect(client, ownerId, row, opts.payload)
+    const undoPayload =
+      mcpUndoPayload ?? (await applyActionSideEffect(client, ownerId, row, opts.payload))
     const undoExpiresAt = isL3 ? null : new Date(Date.now() + 24 * 3600_000).toISOString()
 
     const {

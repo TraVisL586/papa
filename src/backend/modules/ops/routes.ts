@@ -7,9 +7,7 @@ import { describeAdaptiveRun } from '../agent/adaptive/ops-trace.ts'
 
 const opsJobsQuerySchema = z
   .object({
-    kind: z
-      .enum(['shopping-stock', 'appointment-reminder', 'repayment-review', 'adaptive-review'])
-      .optional(),
+    kind: z.enum(['appointment-reminder', 'adaptive-review']).optional(),
     limit: z.coerce.number().int().min(1).max(60).optional(),
   })
   .strict()
@@ -18,12 +16,7 @@ const opsJobsResponseSchema = z.object({
   jobs: z.array(
     z.object({
       id: z.string(),
-      kind: z.enum([
-        'shopping-stock',
-        'appointment-reminder',
-        'repayment-review',
-        'adaptive-review',
-      ]),
+      kind: z.enum(['appointment-reminder', 'adaptive-review']),
       resourceId: z.string(),
       resourceLabel: z.string().nullable(),
       scheduledAt: z.date(),
@@ -71,9 +64,10 @@ export function registerOps(
         }
       },
     )
-    const filtered = query.data.kind
-      ? allJobs.filter((job) => job.kind === query.data.kind)
-      : allJobs
+    const filtered = allJobs.filter((job) => {
+      if (job.kind !== 'appointment-reminder' && job.kind !== 'adaptive-review') return false
+      return query.data.kind ? job.kind === query.data.kind : true
+    })
     const jobs = query.data.limit ? filtered.slice(0, query.data.limit) : filtered
     return opsJobsResponseSchema.parse({ jobs })
   })

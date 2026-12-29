@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { tool } from 'ai'
 import type { Pool } from 'pg'
+import type { PgBoss } from 'pg-boss'
 import { z } from 'zod'
 import { GenerativeWidgetSchema, type GenerativeWidget } from '../../../../shared/generative-ui.ts'
 import { computeExpenseSummary, logExpenseEntry } from '../../expenses/service.ts'
@@ -13,6 +14,7 @@ import { runWatcherById } from '../../proactive/watchers.ts'
 
 export type CoreToolsContext = {
   pool: Pool | null
+  boss?: PgBoss | null
   ownerId: string
   signal: AbortSignal
   emitWidget: (widget: GenerativeWidget) => void
@@ -97,13 +99,14 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
       description:
         'Propose creating or updating an external calendar event. Hard-locked at L3: never writes directly, always emits an inline HITL confirmation card.',
       inputSchema: z.object({
+        caseId: z.string().uuid().optional(),
         title: z.string().trim().min(1).max(200),
         startAt: z.string().datetime({ offset: true }),
         endAt: z.string().datetime({ offset: true }),
         location: z.string().trim().max(240).default(''),
         reason: z.string().trim().max(240).default('Đề xuất từ trợ lý PAPA'),
       }),
-      execute: async ({ title, startAt, endAt, location, reason }) => {
+      execute: async ({ caseId, title, startAt, endAt, location, reason }) => {
         if (!pool) return { ok: false, error: 'Database unavailable' }
         const action = await createPreparedAction(pool, {
           ownerId,
@@ -117,6 +120,7 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
           targetRoute: '/ca-nhan',
           forwardPayload: {
             domain: 'personal',
+            ...(caseId ? { caseId } : {}),
             eventTitle: title,
             proposedStartAt: startAt,
             proposedEndAt: endAt,
@@ -236,7 +240,12 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
       }),
       execute: async (input) => {
         if (!pool) return { ok: false, error: 'Database unavailable' }
-        const logged = await logExpenseEntry(pool, ownerId, { ...input, source: 'agent' })
+        const logged = await logExpenseEntry(
+          pool,
+          ownerId,
+          { ...input, source: 'agent' },
+          { boss: ctx.boss ?? null },
+        )
         return { ok: true, ...logged }
       },
     }),
@@ -355,7 +364,9 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
            RETURNING id`,
           [ownerId, name, sourceKind, intervalMinutes, JSON.stringify(conditionSpec)],
         )
-        const ran = await runWatcherById(pool, ownerId, created.id).catch(() => null)
+        const ran = await runWatcherById(pool, ownerId, created.id, {
+          boss: ctx.boss ?? null,
+        }).catch(() => null)
         return { ok: true, watcherId: created.id, initialRun: ran }
       },
     }),

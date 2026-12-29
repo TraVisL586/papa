@@ -156,7 +156,7 @@ async function openMcpClient(server: McpServerRow): Promise<{
 
   let endpoint: string
   try {
-    endpoint = validateSafeEndpointUrl(server.endpoint_url ?? '', { allowLoopback: true })
+    endpoint = validateSafeEndpointUrl(server.endpoint_url ?? '')
   } catch (err) {
     if (err instanceof ByokError) {
       throw new McpHubError(err.statusCode, err.code, err.message)
@@ -292,20 +292,21 @@ export async function executeMcpTool(
   }
 
   let session: Awaited<ReturnType<typeof openMcpClient>> | null = null
+  const effectiveSignal = signal ?? AbortSignal.timeout(20_000)
   try {
     session = await openMcpClient(server)
     const callPromise = session.client.callTool({ name: toolName, arguments: args })
-    const result = signal
-      ? await Promise.race([
-          callPromise,
-          new Promise<never>((_, reject) => {
-            if (signal.aborted) return reject(signal.reason ?? new Error('Aborted'))
-            signal.addEventListener('abort', () => reject(new Error('MCP call aborted')), {
-              once: true,
-            })
-          }),
-        ])
-      : await callPromise
+    const result = await Promise.race([
+      callPromise,
+      new Promise<never>((_, reject) => {
+        if (effectiveSignal.aborted) {
+          return reject(effectiveSignal.reason ?? new Error('MCP call aborted'))
+        }
+        effectiveSignal.addEventListener('abort', () => reject(new Error('MCP call aborted')), {
+          once: true,
+        })
+      }),
+    ])
 
     return {
       content: result.content,

@@ -47,7 +47,7 @@ export type AuthOptions = {
   enabled?: boolean
   origin?: string
   demoMode?: boolean
-  onMemoryDisabled?: (ownerId: string) => Promise<void>
+  onMemoryDisabled?: (ownerId: string, client: PoolClient) => Promise<void>
   sendLink?: SendLoginLink
   google?: GoogleOidcConfig & { request?: typeof fetch }
 }
@@ -631,10 +631,16 @@ export function createAuth(options: AuthOptions = {}) {
         if (!pool || !session) return reply.code(401).send({ code: 'login-required' })
         const input = memoryInput.safeParse(request.body)
         if (!input.success) return reply.code(400).send({ code: 'invalid-request' })
-        await setMemory(pool, session.account.id, input.data.enabled)
-        if (!input.data.enabled) {
-          await options.onMemoryDisabled?.(session.account.id)
-        }
+        await setMemory(
+          pool,
+          session.account.id,
+          input.data.enabled,
+          !input.data.enabled && options.onMemoryDisabled
+            ? async (client, ownerId) => {
+                await options.onMemoryDisabled!(ownerId, client)
+              }
+            : undefined,
+        )
         return reply.code(204).send()
       })
 

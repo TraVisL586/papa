@@ -95,6 +95,17 @@ export function createConversationRepository() {
             ORDER BY created_at DESC, id DESC OFFSET $3)`,
           [owner, conversation, historyLimit],
         )
+        if (!saved) {
+          const {
+            rows: [existing],
+          } = await db.query<Turn>(
+            `SELECT id, message, response, created_at AS "createdAt"
+             FROM agent_chat_turns
+             WHERE recipient = $1 AND conversation_id = $2 AND id = $3`,
+            [owner, conversation, turn.id],
+          )
+          return existing ?? turn
+        }
         return { ...turn, createdAt: saved.createdAt }
       }
       const scope = key(owner, conversation)

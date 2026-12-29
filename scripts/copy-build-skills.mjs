@@ -1,13 +1,26 @@
-import { copyFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
+import path from 'node:path'
 
-const skillPath = 'backend/modules/agent/skills/abby-shopping-artifacts/SKILL.md'
+const srcSkillsDir = path.resolve(
+  new URL('../src/backend/modules/agent/skills', import.meta.url).pathname.replace(
+    /^\/([A-Za-z]:)/,
+    '$1',
+  ),
+)
+const distSkillsDir = path.resolve(
+  new URL('../dist/backend/modules/agent/skills', import.meta.url).pathname.replace(
+    /^\/([A-Za-z]:)/,
+    '$1',
+  ),
+)
 
-copyFileSync(
-  new URL('../src/' + skillPath, import.meta.url),
-  new URL('../dist/' + skillPath, import.meta.url),
-)
-const financeSkillPath = 'backend/modules/agent/skills/finance-follow-up/SKILL.md'
-copyFileSync(
-  new URL('../src/' + financeSkillPath, import.meta.url),
-  new URL('../dist/' + financeSkillPath, import.meta.url),
-)
+if (existsSync(srcSkillsDir)) {
+  for (const entry of readdirSync(srcSkillsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const srcFile = path.join(srcSkillsDir, entry.name, 'SKILL.md')
+    if (!existsSync(srcFile)) continue
+    const destDir = path.join(distSkillsDir, entry.name)
+    mkdirSync(destDir, { recursive: true })
+    copyFileSync(srcFile, path.join(destDir, 'SKILL.md'))
+  }
+}

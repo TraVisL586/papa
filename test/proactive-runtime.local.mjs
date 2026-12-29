@@ -90,6 +90,57 @@ test('PAPA v2 proactive runtime: L3 hard-lock, ripple engine, earned autonomy, a
     (err) => err?.code === 'l3-not-undoable',
   )
 
+  // 3b. calendar_external_write rejects incomplete payload (422) instead of fake applied,
+  //     and valid event creation writes to appointment_cases + emits calendar.created signal
+  const calOwnerId = randomUUID()
+  const badCal = await createPreparedAction(pool, {
+    ownerId: calOwnerId,
+    actionClass: 'calendar_external_write',
+    tier: 'L3',
+    riskLevel: 'high',
+    title: 'Incomplete Calendar Write',
+    summary: 'Missing start/end/caseId',
+    forwardPayload: { domain: 'personal' },
+  })
+  await assert.rejects(
+    () => approveAction(pool, calOwnerId, badCal.id, { confirm: true }),
+    (err) => err?.statusCode === 422 && err?.code === 'calendar-payload-incomplete',
+  )
+  const goodStart = new Date(Date.now() + 2 * 3_600_000).toISOString()
+  const goodEnd = new Date(Date.now() + 3 * 3_600_000).toISOString()
+  const goodCal = await createPreparedAction(pool, {
+    ownerId: calOwnerId,
+    actionClass: 'calendar_external_write',
+    tier: 'L3',
+    riskLevel: 'high',
+    title: 'Create Real Local Event',
+    summary: 'Insert into appointment_cases and emit signal',
+    forwardPayload: {
+      domain: 'personal',
+      eventTitle: 'Review UIT Lab',
+      proposedStartAt: goodStart,
+      proposedEndAt: goodEnd,
+      location: 'Thu Duc',
+    },
+  })
+  const goodCalRes = await approveAction(pool, calOwnerId, goodCal.id, { confirm: true })
+  assert.equal(goodCalRes.action.status, 'applied')
+  const createdCase = await pool.query(
+    'SELECT event FROM appointment_cases WHERE recipient = $1::uuid',
+    [calOwnerId],
+  )
+  assert.equal(createdCase.rowCount, 1)
+  assert.equal(createdCase.rows[0].event.title, 'Review UIT Lab')
+  const createdSig = await pool.query(
+    "SELECT 1 FROM life_signals WHERE owner_id = $1 AND signal_type = 'calendar.created'",
+    [calOwnerId],
+  )
+  assert.equal(createdSig.rowCount, 1)
+  await pool.query('DELETE FROM appointment_cases WHERE recipient = $1::uuid', [calOwnerId])
+  await pool.query('DELETE FROM proactive_action_ledger WHERE owner_id = $1', [calOwnerId])
+  await pool.query('DELETE FROM autonomy_policies WHERE owner_id = $1', [calOwnerId])
+  await pool.query('DELETE FROM life_signals WHERE owner_id = $1', [calOwnerId])
+
   // 4. L1 prepare -> approve x3 offers Earned Autonomy promotion
   let lastPromo = false
   for (let i = 0; i < 3; i++) {

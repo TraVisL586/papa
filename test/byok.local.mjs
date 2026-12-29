@@ -24,10 +24,16 @@ try {
   assert.throws(() => unsealOwnerSecret('owner-b', 'byok:p1', sealed), 'cross-owner AAD must fail')
   assert.equal(maskSecret(TEST_SECRET), '••••6666')
 
-  // 2. SSRF protection
+  // 2. SSRF protection (incl. IPv4-mapped IPv6, CGNAT, ULA, and prod loopback gate)
   assert.throws(() => validateSafeEndpointUrl('http://169.254.169.254/latest/meta-data'))
+  assert.throws(() => validateSafeEndpointUrl('http://[::ffff:169.254.169.254]/latest/meta-data'))
+  assert.throws(() => validateSafeEndpointUrl('https://100.64.0.1/v1'))
+  assert.throws(() => validateSafeEndpointUrl('http://[fd00::1]/v1'))
   assert.throws(() => validateSafeEndpointUrl('http://10.0.0.5/v1'))
   assert.throws(() => validateSafeEndpointUrl('http://example.com/v1', { allowLoopback: true }))
+  assert.throws(() =>
+    validateSafeEndpointUrl('http://127.0.0.1:11434/v1', { allowLoopback: false }),
+  )
   assert.equal(
     validateSafeEndpointUrl('http://127.0.0.1:11434/v1', { allowLoopback: true }),
     'http://127.0.0.1:11434/v1',

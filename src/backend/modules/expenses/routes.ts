@@ -7,6 +7,7 @@ import {
   advanceMonthDate,
   computeExpenseSummary,
   currentMonthKey,
+  emitBudgetThresholdIfNeeded,
   emitDueBillSignals,
   logExpenseEntry,
 } from './service.ts'
@@ -269,34 +270,41 @@ export function registerExpensesModule(
       (existing.next_due_date instanceof Date
         ? existing.next_due_date.toISOString().slice(0, 10)
         : String(existing.next_due_date).slice(0, 10))
-    const {
-      rows: [updated],
-    } = await pool.query<{
-      id: string
-      label: string
-      amount_vnd: string
-      category: string
-      due_day: number
-      next_due_date: Date | string
-      active: boolean
-      version: number
-    }>(
-      `UPDATE recurring_bills
-       SET label = $3, amount_vnd = $4::bigint, due_day = $5, next_due_date = $6::date,
-           active = $7, version = version + 1, updated_at = now()
-       WHERE id = $1::uuid AND owner_id = $2 AND version = $8
-       RETURNING id, label, amount_vnd::text, category, due_day, next_due_date, active, version`,
-      [
-        existing.id,
-        ownerId,
-        body.data.label ?? existing.label,
-        body.data.amountVnd ?? Number(existing.amount_vnd),
-        body.data.dueDay ?? existing.due_day,
-        nextDate,
-        body.data.active ?? existing.active,
-        body.data.version,
-      ],
-    )
+    const updated = await transaction(pool, async (client: PoolClient) => {
+      const {
+        rows: [row],
+      } = await client.query<{
+        id: string
+        label: string
+        amount_vnd: string
+        category: string
+        due_day: number
+        next_due_date: Date | string
+        active: boolean
+        version: number
+      }>(
+        `UPDATE recurring_bills
+         SET label = $3, amount_vnd = $4::bigint, due_day = $5, next_due_date = $6::date,
+             active = $7, version = version + 1, updated_at = now()
+         WHERE id = $1::uuid AND owner_id = $2 AND version = $8
+         RETURNING id, label, amount_vnd::text, category, due_day, next_due_date, active, version`,
+        [
+          existing.id,
+          ownerId,
+          body.data.label ?? existing.label,
+          body.data.amountVnd ?? Number(existing.amount_vnd),
+          body.data.dueDay ?? existing.due_day,
+          nextDate,
+          body.data.active ?? existing.active,
+          body.data.version,
+        ],
+      )
+      if (!row) return null
+      if (row.active) {
+        await emitDueBillSignals(client, ownerId, { boss })
+      }
+      return row
+    })
     if (!updated) return reply.code(409).send({ code: 'version-conflict' })
     return {
       bill: {
@@ -352,6 +360,7 @@ export function registerExpensesModule(
          VALUES ($1, $2::bigint, 'expense', $3, $4, 'recurring_bill')`,
         [ownerId, bill.amount_vnd, bill.category, `Thanh toán định kỳ: ${bill.label}`],
       )
+      await emitBudgetThresholdIfNeeded(client, ownerId, currentMonthKey(), { boss })
       const {
         rows: [updated],
       } = await client.query<{

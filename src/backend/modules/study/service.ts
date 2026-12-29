@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import type { PgBoss } from 'pg-boss'
 import { transaction } from '../../platform/transaction.mjs'
-import { validateSafeEndpointUrl } from '../byok/providers.ts'
+import { safeFetch, validateSafeEndpointUrl } from '../byok/providers.ts'
 import { emitLifeSignal } from '../proactive/signal-bus.ts'
 import { parseIcsDeadlines, type ParsedIcsDeadline } from './ics-parser.ts'
 
@@ -169,10 +169,14 @@ export async function syncRemoteIcsFeed(
 
   try {
     const safeUrl = validateSafeEndpointUrl(feed.feed_url, { allowLoopback: false })
-    const res = await fetch(safeUrl, {
-      signal: AbortSignal.timeout(10_000),
-      headers: { Accept: 'text/calendar, text/plain, */*' },
-    })
+    const res = await safeFetch(
+      safeUrl,
+      {
+        signal: AbortSignal.timeout(10_000),
+        headers: { Accept: 'text/calendar, text/plain, */*' },
+      },
+      { allowLoopback: false },
+    )
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const rawIcs = await res.text()
     if (rawIcs.length > 2_000_000) throw new Error('ICS payload exceeds 2 MB limit')
@@ -182,7 +186,8 @@ export async function syncRemoteIcsFeed(
       boss: opts.boss,
     })
   } catch (err) {
-    const msg = err instanceof Error ? err.message.slice(0, 200) : 'Sync failed'
+    const rawMsg = err instanceof Error ? err.message : 'Sync failed'
+    const msg = rawMsg.replace(/https?:\/\/[^\s?#]+[?#][^\s]*/gi, '[redacted-url]').slice(0, 200)
     await pool.query(
       `UPDATE study_ics_feeds SET last_error = $3, updated_at = now()
        WHERE id = $1::uuid AND owner_id = $2`,
@@ -212,7 +217,10 @@ export async function createIcsFeedFromRaw(
   })
   const {
     rows: [feed],
-  } = await pool.query<StudyFeedRow>('SELECT * FROM study_ics_feeds WHERE id = $1::uuid', [feedId])
+  } = await pool.query<StudyFeedRow>(
+    'SELECT * FROM study_ics_feeds WHERE id = $1::uuid AND owner_id = $2',
+    [feedId, ownerId],
+  )
   return { feed: mapFeedRow(feed), ...summary }
 }
 
