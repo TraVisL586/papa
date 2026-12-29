@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 
 export interface ConfirmOptions {
   title: string
@@ -21,26 +29,40 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
     options: ConfirmOptions
     resolve: (value: boolean) => void
   } | null>(null)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
 
   const confirm = useCallback<ConfirmFn>((options) => {
+    triggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
     return new Promise<boolean>((resolve) => {
       setPending({ options, resolve })
     })
   }, [])
 
   function close(result: boolean) {
+    const dialog = dialogRef.current
+    if (dialog?.open) dialog.close()
     pending?.resolve(result)
     setPending(null)
+    window.setTimeout(() => triggerRef.current?.focus(), 0)
   }
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!pending || !dialog) return
+    if (!dialog.open) {
+      dialog.showModal()
+    }
+  }, [pending])
 
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
       {pending && (
         <dialog
-          open
+          ref={dialogRef}
           className="papa-confirm-backdrop"
-          aria-modal="true"
           aria-labelledby="papa-confirm-title"
           onCancel={(e) => {
             e.preventDefault()

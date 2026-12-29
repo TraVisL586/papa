@@ -1,8 +1,26 @@
-import { buildLanguageModel, type ProviderKind } from '../../byok/providers.ts'
+import {
+  DEFAULT_OPENROUTER_FREE_MODEL,
+  buildLanguageModel,
+  type ProviderKind,
+} from '../../byok/providers.ts'
 
 export function modelFromEnvironment(env: NodeJS.ProcessEnv = process.env, modelOverride?: string) {
-  const provider = (env.PAPA_AI_PROVIDER ?? 'google') as ProviderKind | 'gateway'
-  const model = modelOverride ?? env.PAPA_AI_MODEL?.trim()
+  const explicitProvider = env.PAPA_AI_PROVIDER?.trim()
+  const explicitModel = modelOverride ?? env.PAPA_AI_MODEL?.trim()
+  if (!explicitModel && (!explicitProvider || explicitProvider === 'openrouter')) {
+    if (env.OPENROUTER_API_KEY?.trim()) {
+      return buildLanguageModel(
+        {
+          provider: 'openrouter',
+          model: DEFAULT_OPENROUTER_FREE_MODEL,
+          apiKey: env.OPENROUTER_API_KEY,
+        },
+        { reasoningEnabled: false },
+      )
+    }
+  }
+  const provider = (explicitProvider || 'google') as ProviderKind | 'gateway'
+  const model = explicitModel
   if (!model) throw new Error('PAPA_AI_MODEL is required')
   if (provider === 'ollama') {
     if (env.NODE_ENV === 'production') {
@@ -24,7 +42,10 @@ export function modelFromEnvironment(env: NodeJS.ProcessEnv = process.env, model
     return buildLanguageModel({ provider: 'anthropic', model, apiKey: env.ANTHROPIC_API_KEY })
   }
   if (provider === 'openrouter') {
-    return buildLanguageModel({ provider: 'openrouter', model, apiKey: env.OPENROUTER_API_KEY })
+    return buildLanguageModel(
+      { provider: 'openrouter', model, apiKey: env.OPENROUTER_API_KEY },
+      { reasoningEnabled: false },
+    )
   }
   throw new Error(`Unsupported PAPA_AI_PROVIDER: ${String(provider)}`)
 }

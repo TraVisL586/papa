@@ -10,8 +10,8 @@ import {
   PROVIDER_CATALOG,
   UpdateByokProviderSchema,
   defaultAllowLoopback,
-  hasEnvModelFallback,
   prepareSecretForStorage,
+  resolveEnvFallbackMeta,
   toPublicProvider,
   validateSafeEndpointUrl,
   verifyProviderConnection,
@@ -39,11 +39,14 @@ export function registerByokModule(
   app.get('/api/byok/providers', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     const ownerId = resolveOwnerId(request, reply)
+    const fallbackMeta = resolveEnvFallbackMeta()
     if (!pool) {
       return {
         providers: [],
         catalog: PROVIDER_CATALOG,
-        serverFallbackAvailable: hasEnvModelFallback(),
+        serverFallbackAvailable: fallbackMeta !== null,
+        serverFallbackProvider: fallbackMeta?.provider ?? null,
+        serverFallbackModel: fallbackMeta?.modelId ?? null,
       }
     }
     const { rows } = await pool.query<ByokProviderRow>(
@@ -58,7 +61,9 @@ export function registerByokModule(
     return {
       providers: rows.map(toPublicProvider),
       catalog: PROVIDER_CATALOG,
-      serverFallbackAvailable: hasEnvModelFallback(),
+      serverFallbackAvailable: fallbackMeta !== null,
+      serverFallbackProvider: fallbackMeta?.provider ?? null,
+      serverFallbackModel: fallbackMeta?.modelId ?? null,
     }
   })
 

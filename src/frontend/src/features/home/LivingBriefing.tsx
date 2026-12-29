@@ -23,9 +23,46 @@ const TIER_LABEL: Record<BriefingItem['tier'], string> = {
   L3: 'L3 Xác nhận bắt buộc',
 }
 
+const DOMAIN_LABEL: Record<string, string> = {
+  study: 'học tập',
+  finance: 'tài chính',
+  personal: 'cá nhân',
+  mcp: 'MCP',
+  os: 'OS',
+  calendar: 'lịch',
+}
+
+const ALLOWED_ROUTE_PREFIXES = [
+  '/ca-nhan',
+  '/hoc-tap',
+  '/chi-tieu',
+  '/tai-chinh',
+  '/hoat-dong-nen',
+  '/ket-noi',
+  '/hop-thu',
+  '/tai-khoan',
+]
+
+function safeInternalRoute(url: string | null | undefined): string | null {
+  if (!url) return null
+  const trimmed = url.trim()
+  if (!/^\/(?![/\\])/.test(trimmed) || /[\\\r\n\t\0]/.test(trimmed)) return null
+  const pathOnly = trimmed.split(/[?#]/)[0] ?? ''
+  if (
+    pathOnly === '/' ||
+    ALLOWED_ROUTE_PREFIXES.some(
+      (prefix) => pathOnly === prefix || pathOnly.startsWith(`${prefix}/`),
+    )
+  ) {
+    return trimmed
+  }
+  return null
+}
+
 function safeExternalUrl(url: string | null | undefined): string | null {
   if (!url) return null
-  if (/^\/(?!\/)/.test(url)) return url
+  const internal = safeInternalRoute(url)
+  if (internal) return internal
   try {
     const parsed = new URL(url)
     return parsed.protocol === 'https:' ? parsed.toString() : null
@@ -78,18 +115,19 @@ export function LivingBriefing({
   const eligibleBatch = items.filter((item) => item.batchEligible && item.tier === 'L1')
 
   function openTarget(route: string | null | undefined) {
-    if (!route) return
+    const safe = safeInternalRoute(route)
+    if (!safe) return
     if (onSelectCanvas) {
-      if (route.startsWith('/hoc-tap')) onSelectCanvas('study')
-      else if (route.startsWith('/chi-tieu') || route.startsWith('/tai-chinh'))
+      if (safe.startsWith('/hoc-tap')) onSelectCanvas('study')
+      else if (safe.startsWith('/chi-tieu') || safe.startsWith('/tai-chinh'))
         onSelectCanvas('expenses')
-      else if (route.startsWith('/ket-noi')) onSelectCanvas('hub')
-      else if (route.startsWith('/ca-nhan')) onSelectCanvas('calendar')
-      else if (route.startsWith('/hoat-dong-nen')) onSelectCanvas('ops')
-      else navigate(route)
+      else if (safe.startsWith('/ket-noi')) onSelectCanvas('hub')
+      else if (safe.startsWith('/ca-nhan')) onSelectCanvas('calendar')
+      else if (safe.startsWith('/hoat-dong-nen')) onSelectCanvas('ops')
+      else navigate(safe)
       return
     }
-    navigate(route)
+    navigate(safe)
   }
 
   function discussInChat(item: BriefingItem, presetPrompt?: string) {
@@ -439,7 +477,9 @@ export function LivingBriefing({
               }}
             >
               <span className="whisper-chip-label">{item.title}</span>
-              <span className="whisper-chip-meta">{item.tier === 'L3' ? 'L3' : item.domain}</span>
+              <span className="whisper-chip-meta">
+                {item.tier === 'L3' ? 'L3' : (DOMAIN_LABEL[item.domain] ?? item.domain)}
+              </span>
             </button>
           ))}
           {chips.length === 0 && (

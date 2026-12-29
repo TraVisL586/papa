@@ -5,7 +5,6 @@ import { InboxPage, type Notice } from '../features/inbox/InboxPage'
 import { LoginPage } from '../features/auth/LoginPage'
 import { useAccount } from '../features/auth/account'
 import { ConfirmDialogProvider } from '../shared/proactive/ConfirmDialog'
-import { useLayoutMode } from '../shared/layout/useLayoutMode'
 import { fetchCurrentBriefing, fetchDemoStatus } from '../shared/proactive/api'
 import type { DemoScenarioId, ProactiveBriefing, SignalSeverity } from '../shared/proactive/types'
 import { UndoToastProvider } from '../shared/proactive/UndoToast'
@@ -21,6 +20,7 @@ import { AppLink, navigate, useGlobalSpaLinkInterceptor, useRoute } from './rout
 import { AppShell } from './AppShell'
 import { CommandBar } from './CommandBar'
 import './app.css'
+import '../styles/papa-harness.css'
 
 const StudyCanvas = lazy(() =>
   import('../features/study/StudyCanvas').then((m) => ({ default: m.StudyCanvas })),
@@ -108,8 +108,8 @@ function AppContent() {
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme)
   const [commandOpen, setCommandOpen] = useState(false)
   const [ambientOpen, setAmbientOpen] = useState(false)
-  const [layoutMode, setLayoutMode] = useLayoutMode()
-  const [activeCanvas, setActiveCanvas] = useState<CanvasTab>('study')
+  const [activeCanvas, setActiveCanvas] = useState<Exclude<CanvasTab, 'briefing'>>('study')
+  const [activeWorkbenchTab, setActiveWorkbenchTab] = useState<CanvasTab | null>(null)
   const [briefingState, setBriefingState] = useState<SignalSeverity>('calm')
   const [pendingCount, setPendingCount] = useState(0)
   const [demoMode, setDemoMode] = useState(false)
@@ -206,10 +206,26 @@ function AppContent() {
         window.dispatchEvent(new Event('papa:expenses-refresh'))
         window.dispatchEvent(new Event('papa:calendar-refresh'))
         navigate('/')
-        if (id === 'study-calendar-triage') setActiveCanvas('study')
-        else if (id === 'expense-budget-guard') setActiveCanvas('expenses')
-        else if (id === 'mcp-hitl-safety') setActiveCanvas('hub')
-        else if (id === 'adaptive-watcher-memory') setActiveCanvas('ops')
+        const nextCanvas =
+          id === 'study-calendar-triage'
+            ? 'study'
+            : id === 'expense-budget-guard'
+              ? 'expenses'
+              : id === 'mcp-hitl-safety'
+                ? 'hub'
+                : id === 'adaptive-watcher-memory'
+                  ? 'ops'
+                  : null
+        if (nextCanvas) {
+          setActiveCanvas(nextCanvas)
+          window.setTimeout(
+            () =>
+              window.dispatchEvent(
+                new CustomEvent('papa:select-canvas', { detail: { tab: nextCanvas } }),
+              ),
+            0,
+          )
+        }
       }),
     )
   }, [])
@@ -293,9 +309,9 @@ function AppContent() {
     screen = (
       <DuetWorkspace
         account={session.account}
-        layoutMode={layoutMode}
-        activeCanvas={activeCanvas === 'briefing' ? 'study' : activeCanvas}
+        activeCanvas={activeCanvas}
         onSelectCanvas={setActiveCanvas}
+        onWorkbenchChange={setActiveWorkbenchTab}
         onBriefingChange={handleBriefingChange}
         chatNode={
           <ChatHome
@@ -379,12 +395,12 @@ function AppContent() {
       ambientOpen={ambientOpen}
       onToggleAmbient={() => setAmbientOpen((prev) => !prev)}
       onCloseAmbient={() => setAmbientOpen(false)}
-      layoutMode={layoutMode}
-      onChangeLayoutMode={setLayoutMode}
+      activeConversationId={homeConversationId}
+      activeWorkbenchTab={activeWorkbenchTab}
       demoSlot={
         isDemoAccount ? (
           <Suspense fallback={null}>
-            <DemoMissionDrawer inline onSelectCanvas={setActiveCanvas} />
+            <DemoMissionDrawer sidebar onSelectCanvas={setActiveCanvas} />
           </Suspense>
         ) : undefined
       }
@@ -404,8 +420,6 @@ function AppContent() {
         onClose={() => setCommandOpen(false)}
         demoMode={isDemoAccount}
         proactiveReady={proactiveReady}
-        layoutMode={layoutMode}
-        onChangeLayoutMode={setLayoutMode}
         onToggleTheme={toggleTheme}
         onOpenAmbient={() => setAmbientOpen(true)}
         onSelectCanvas={setActiveCanvas}

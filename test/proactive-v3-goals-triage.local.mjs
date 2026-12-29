@@ -29,6 +29,7 @@ import { buildEvidenceDigest } from '../dist/backend/modules/proactive/synthesiz
 import {
   evaluateWorthActingOn,
   normalizeLlmWorthActingDecision,
+  sanitizeInternalRoute,
   sanitizeJudgeCitations,
 } from '../dist/backend/modules/proactive/triage-judge.js'
 
@@ -949,20 +950,55 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   const rpdAfterSilent = await getOwnerRpdBudgetStatus(pool, criticOwner)
   assert.equal(rpdAfterSilent.backgroundUsedToday, 3)
 
-  // Exhaust background quota -> Pass 2 critic must be skipped to protect chat reserve
+  // Verify sanitizeInternalRoute blocks backslash/protocol-relative/scheme bypasses
+  assert.equal(sanitizeInternalRoute('/hoc-tap'), '/hoc-tap')
+  assert.equal(sanitizeInternalRoute('/\\evil.example'), null)
+  assert.equal(sanitizeInternalRoute('//evil.example'), null)
+  assert.equal(sanitizeInternalRoute('javascript:alert(1)'), null)
+  assert.equal(sanitizeInternalRoute('https://evil.example/phish'), null)
+  const sanitizedTarget = normalizeLlmWorthActingDecision(
+    {
+      decision: 'act',
+      reason: 'route sanitization test',
+      severity: 'attention',
+      actionClass: 'goal_proactive_suggestion',
+      tier: 'L2',
+      title: 'Test',
+      summary: 'Test',
+      citations: [{ label: 'Bad', source: 'study_ics', url: '/\\evil.example' }],
+      epistemicGaps: [],
+      connectorHint: {
+        presetId: 'github',
+        label: 'GitHub',
+        reason: 'x',
+        targetRoute: 'javascript:alert(1)',
+      },
+      microActions: [
+        { kind: 'connect', label: 'Open', payload: { targetRoute: 'https://evil.example/x' } },
+      ],
+    },
+    [],
+    'openrouter/test',
+  )
+  assert.equal(sanitizedTarget.tier, 'L1')
+  assert.equal(sanitizedTarget.citations[0].url, null)
+  assert.equal(sanitizedTarget.connectorHint?.targetRoute, '/ket-noi')
+  assert.equal(sanitizedTarget.microActions[0]?.payload?.targetRoute, undefined)
+
+  // Leave exactly 1 background slot -> Pass 1 takes slot 765/765, Pass 2 critic must be skipped
   await recordLlmRpdUsage(pool, {
     ownerId: criticOwner,
     provider: 'openrouter',
     modelId: 'nvidia/nemotron-3.5-super-vl:free',
     purpose: 'triage_pass1',
-    count: rpdAfterSilent.remainingBackground,
+    count: Math.max(0, rpdAfterSilent.remainingBackground - 1),
   })
   let passOnlyCalls = 0
   globalThis.fetch = async () => {
     passOnlyCalls += 1
     return makeCompletionResponse({
       decision: 'act',
-      reason: 'Pass 1 only when background RPD exhausted',
+      reason: 'Pass 1 only when background RPD exhausted after Pass 1',
       severity: 'attention',
       actionClass: 'goal_proactive_suggestion',
       tier: 'L2',
@@ -984,6 +1020,23 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
     assert.equal(noCriticOutcome.criticRan, false)
     assert.equal(noCriticOutcome.decision.tier, 'L1')
     assert.equal(noCriticOutcome.decision.citations[0].url, null)
+
+    // At 765/765, even force: true must NOT drain chatReserve
+    let blockedCalls = 0
+    globalThis.fetch = async () => {
+      blockedCalls += 1
+      return makeCompletionResponse({ decision: 'silent', reason: 'should not run' })
+    }
+    const blockedOutcome = await evaluateWorthActingOn(
+      pool,
+      criticOwner,
+      criticGoal,
+      criticDigest,
+      { force: true },
+    )
+    assert.equal(blockedCalls, 0, 'force: true must never bypass chatReserve')
+    assert.equal(blockedOutcome.skippedStage0, true)
+    assert.equal(blockedOutcome.decision.decision, 'wait_until')
   } finally {
     globalThis.fetch = origCriticFetch
   }

@@ -1,3 +1,4 @@
+import type { Pool } from 'pg'
 import type { RpdBudgetStatus } from '../../../shared/proactive.ts'
 import type { DbQueryable } from './signal-bus.ts'
 
@@ -122,4 +123,58 @@ export async function canConsumeBackgroundRpd(
 ): Promise<boolean> {
   const status = await getOwnerRpdBudgetStatus(db, ownerId, opts)
   return status.remainingBackground >= Math.max(1, neededRequests)
+}
+
+/**
+ * Atomically checks remainingBackground and reserves quota in llm_rpd_usage
+ * BEFORE issuing an outbound LLM HTTP request. Uses a transaction-scoped
+ * advisory lock keyed on (ownerId, provider, usageDate) so concurrent sweeps
+ * cannot race into chatReserve, and failed/timed-out calls remain counted.
+ */
+export async function tryReserveBackgroundRpd(
+  pool: Pool,
+  input: {
+    ownerId: string
+    provider: string
+    modelId: string
+    purpose: LlmRpdPurpose
+    count?: number
+    now?: Date
+    env?: NodeJS.ProcessEnv
+  },
+): Promise<boolean> {
+  const now = input.now ?? new Date()
+  const usageDate = getUtcDateString(now)
+  const needed = Math.max(1, Math.floor(input.count ?? 1))
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `rpd:${input.ownerId}:${input.provider}:${usageDate}`,
+    ])
+    const status = await getOwnerRpdBudgetStatus(client, input.ownerId, {
+      provider: input.provider,
+      now,
+      env: input.env,
+    })
+    if (status.remainingBackground < needed) {
+      await client.query('ROLLBACK')
+      return false
+    }
+    await recordLlmRpdUsage(client, {
+      ownerId: input.ownerId,
+      provider: input.provider,
+      modelId: input.modelId,
+      purpose: input.purpose,
+      count: needed,
+      now,
+    })
+    await client.query('COMMIT')
+    return true
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw err
+  } finally {
+    client.release()
+  }
 }

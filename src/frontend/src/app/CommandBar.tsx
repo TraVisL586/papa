@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { LayoutMode } from '../shared/layout/useLayoutMode'
 import type { DemoScenarioId } from '../shared/proactive/types'
 import { Icon } from '../shared/ui/Icon'
 import { navigate } from './router'
@@ -20,8 +19,6 @@ export function CommandBar({
   onClose,
   demoMode,
   proactiveReady = false,
-  layoutMode = 'canvas',
-  onChangeLayoutMode,
   onToggleTheme,
   onRunDemoScenario,
   onOpenAmbient,
@@ -31,8 +28,6 @@ export function CommandBar({
   onClose: () => void
   demoMode?: boolean
   proactiveReady?: boolean
-  layoutMode?: LayoutMode
-  onChangeLayoutMode?: (mode: LayoutMode) => void
   onToggleTheme: () => void
   onRunDemoScenario?: (id: DemoScenarioId) => void
   onOpenAmbient: () => void
@@ -41,12 +36,21 @@ export function CommandBar({
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
+    const dialog = dialogRef.current
     if (open) {
+      triggerRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
       setQuery('')
       setActiveIndex(0)
+      if (dialog && !dialog.open) dialog.showModal()
       window.setTimeout(() => inputRef.current?.focus(), 0)
+    } else if (dialog?.open) {
+      dialog.close()
+      window.setTimeout(() => triggerRef.current?.focus(), 0)
     }
   }, [open])
 
@@ -123,90 +127,49 @@ export function CommandBar({
         id: 'sys-theme',
         group: 'Hệ thống',
         label: 'Chuyển giao diện Sáng / Tối',
-        hint: 'Atelier Ivory / Obsidian',
+        hint: 'Warm Paper / Obsidian',
         run: () => onToggleTheme(),
       },
-      ...(onChangeLayoutMode
-        ? [
-            {
-              id: 'layout-canvas',
-              group: 'Bố cục Trang chủ',
-              label: `Layout A: Hero Chat + Ngăn công cụ${layoutMode === 'canvas' ? ' (đang dùng)' : ''}`,
-              hint: 'canvas',
-              run: () => {
-                onChangeLayoutMode('canvas')
-                navigate('/')
-              },
-            },
-            {
-              id: 'layout-stream',
-              group: 'Bố cục Trang chủ',
-              label: `Layout B: Luồng thống nhất kiểu Dot${layoutMode === 'stream' ? ' (đang dùng)' : ''}`,
-              hint: 'stream',
-              run: () => {
-                onChangeLayoutMode('stream')
-                navigate('/')
-              },
-            },
-            {
-              id: 'layout-split',
-              group: 'Bố cục Trang chủ',
-              label: `Layout C: Chat-First 60/40${layoutMode === 'split' ? ' (đang dùng)' : ''}`,
-              hint: 'split',
-              run: () => {
-                onChangeLayoutMode('split')
-                navigate('/')
-              },
-            },
-          ]
-        : []),
     ]
     if (onSelectCanvas) {
+      const openLiveCanvas = (tab: CanvasTab) => {
+        navigate('/')
+        onSelectCanvas(tab)
+        window.setTimeout(
+          () => window.dispatchEvent(new CustomEvent('papa:select-canvas', { detail: { tab } })),
+          0,
+        )
+      }
       items.push(
         {
           id: 'canvas-calendar',
           group: 'Live Canvas',
           label: 'Mở Canvas: Lịch hôm nay',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('calendar')
-          },
+          run: () => openLiveCanvas('calendar'),
         },
         {
           id: 'canvas-study',
           group: 'Live Canvas',
           label: 'Mở Canvas: Học tập (.ics)',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('study')
-          },
+          run: () => openLiveCanvas('study'),
         },
         {
           id: 'canvas-expenses',
           group: 'Live Canvas',
           label: 'Mở Canvas: Chi tiêu & Hóa đơn',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('expenses')
-          },
+          run: () => openLiveCanvas('expenses'),
         },
         {
           id: 'canvas-hub',
           group: 'Live Canvas',
           label: 'Mở Canvas: BYOK & MCP Hub',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('hub')
-          },
+          run: () => openLiveCanvas('hub'),
         },
         {
           id: 'canvas-ops',
           group: 'Live Canvas',
           label: 'Mở Canvas: Tự chủ & Watchers',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('ops')
-          },
+          run: () => openLiveCanvas('ops'),
         },
       )
     }
@@ -243,16 +206,7 @@ export function CommandBar({
       )
     }
     return items
-  }, [
-    demoMode,
-    layoutMode,
-    onChangeLayoutMode,
-    proactiveReady,
-    onOpenAmbient,
-    onRunDemoScenario,
-    onSelectCanvas,
-    onToggleTheme,
-  ])
+  }, [demoMode, proactiveReady, onOpenAmbient, onRunDemoScenario, onSelectCanvas, onToggleTheme])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -269,7 +223,7 @@ export function CommandBar({
     setActiveIndex(0)
   }, [query])
 
-  if (!open) return null
+  if (!open) return <dialog ref={dialogRef} className="cmd-backdrop" aria-hidden="true" />
 
   const groups: { name: string; items: { action: CommandAction; index: number }[] }[] = []
   filtered.forEach((action, index) => {
@@ -289,9 +243,8 @@ export function CommandBar({
 
   return (
     <dialog
-      open
+      ref={dialogRef}
       className="cmd-backdrop"
-      aria-modal="true"
       aria-label="Thanh lệnh nhanh PAPA"
       onCancel={(e) => {
         e.preventDefault()

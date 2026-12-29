@@ -217,7 +217,11 @@ export function registerUnifiedHomeChat(
 
     const systemInstructions = buildSystemPrompt(activeGoalsSummary)
 
-    const runWithModel = async (modelToUse: typeof resolved.model) => {
+    const runWithModel = async (
+      modelToUse: typeof resolved.model,
+      providerName: string,
+      modelId: string,
+    ) => {
       const agent = new ToolLoopAgent({
         model: modelToUse,
         instructions: systemInstructions,
@@ -232,28 +236,44 @@ export function registerUnifiedHomeChat(
       })
 
       let fullText = ''
-      for await (const part of stream.fullStream) {
-        if (part.type === 'error') throw part.error
-        if (part.type === 'tool-call') {
-          writeLine?.({
-            type: 'step',
-            turnId,
-            label: `Gọi công cụ ${part.toolName}`,
-            detail:
-              typeof part.input === 'object' && part.input !== null
-                ? redactSecrets(JSON.stringify(part.input), []).slice(0, 160)
-                : '',
-          })
-        } else if (part.type === 'tool-result') {
-          writeLine?.({
-            type: 'step',
-            turnId,
-            label: `Hoàn tất ${part.toolName}`,
-            detail: 'Đã nhận dữ liệu phản hồi có cấu trúc.',
-          })
-        } else if (part.type === 'text-delta' && part.text) {
-          fullText += part.text
-          writeLine?.({ type: 'text', turnId, text: part.text })
+      let stepCount = 0
+      try {
+        for await (const part of stream.fullStream) {
+          if (part.type === 'start-step') {
+            stepCount += 1
+          } else if (part.type === 'error') {
+            throw part.error
+          } else if (part.type === 'tool-call') {
+            writeLine?.({
+              type: 'step',
+              turnId,
+              label: `Gọi công cụ ${part.toolName}`,
+              detail:
+                typeof part.input === 'object' && part.input !== null
+                  ? redactSecrets(JSON.stringify(part.input), []).slice(0, 160)
+                  : '',
+            })
+          } else if (part.type === 'tool-result') {
+            writeLine?.({
+              type: 'step',
+              turnId,
+              label: `Hoàn tất ${part.toolName}`,
+              detail: 'Đã nhận dữ liệu phản hồi có cấu trúc.',
+            })
+          } else if (part.type === 'text-delta' && part.text) {
+            fullText += part.text
+            writeLine?.({ type: 'text', turnId, text: part.text })
+          }
+        }
+      } finally {
+        if (pool) {
+          await recordLlmRpdUsage(pool, {
+            ownerId,
+            provider: providerName,
+            modelId,
+            purpose: 'chat',
+            count: Math.max(1, stepCount),
+          }).catch(() => {})
         }
       }
       return fullText.trim()
@@ -265,29 +285,13 @@ export function registerUnifiedHomeChat(
     const startedAt = Date.now()
 
     try {
-      answer = await runWithModel(resolved.model)
-      if (pool) {
-        await recordLlmRpdUsage(pool, {
-          ownerId,
-          provider: usedProvider,
-          modelId: usedModel,
-          purpose: 'chat',
-        }).catch(() => {})
-      }
+      answer = await runWithModel(resolved.model, usedProvider, usedModel)
     } catch (primaryErr) {
       if (resolved.fallback && !abortController.signal.aborted) {
         try {
           usedProvider = resolved.fallback.provider
           usedModel = resolved.fallback.modelId
-          answer = await runWithModel(resolved.fallback.model)
-          if (pool) {
-            await recordLlmRpdUsage(pool, {
-              ownerId,
-              provider: usedProvider,
-              modelId: usedModel,
-              purpose: 'chat',
-            }).catch(() => {})
-          }
+          answer = await runWithModel(resolved.fallback.model, usedProvider, usedModel)
         } catch (fallbackErr) {
           const msg = redactSecrets(
             fallbackErr instanceof Error ? fallbackErr.message : 'Model error',

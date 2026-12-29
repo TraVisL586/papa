@@ -356,6 +356,15 @@
 }
 
 /* ---------- Command Bar (⌘K) ---------- */
+.cmd-backdrop:not([open]) {
+  display: none;
+}
+
+.cmd-backdrop::backdrop,
+.papa-confirm-backdrop::backdrop {
+  background: transparent;
+}
+
 .cmd-backdrop {
   position: fixed;
   inset: 0;
@@ -593,6 +602,10 @@
 }
 
 /* ---------- Inline Confirm Dialog ---------- */
+.papa-confirm-backdrop:not([open]) {
+  display: none;
+}
+
 .papa-confirm-backdrop {
   position: fixed;
   inset: 0;
@@ -2387,6 +2400,8 @@ a.briefing-citation-chip:hover {
 
 .stage-rail-item {
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2424,6 +2439,8 @@ a.briefing-citation-chip:hover {
 }
 
 .stage-rail-truncate {
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2616,7 +2633,7 @@ a.briefing-citation-chip:hover {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 20px 12px;
+  padding: 16px 20px 32px;
 }
 
 .hero-chat-inner {

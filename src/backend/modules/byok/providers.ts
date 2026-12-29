@@ -475,17 +475,46 @@ export function buildLanguageModel(
   throw new ByokError(400, 'unknown-provider', `Unknown provider: ${String(input.provider)}`)
 }
 
+export const DEFAULT_OPENROUTER_FREE_MODEL = 'nvidia/nemotron-3.5-super-vl:free'
+
+export function resolveEnvFallbackMeta(
+  env: NodeJS.ProcessEnv = process.env,
+): { provider: ProviderKind | 'gateway'; modelId: string } | null {
+  const explicitProvider = env.PAPA_AI_PROVIDER?.trim()
+  const explicitModel = env.PAPA_AI_MODEL?.trim()
+  if (explicitModel) {
+    const provider = (explicitProvider || 'gateway') as ProviderKind | 'gateway'
+    if (provider === 'google' && env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'openai' && env.OPENAI_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'anthropic' && env.ANTHROPIC_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'openrouter' && env.OPENROUTER_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'ollama' && env.NODE_ENV !== 'production') {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'gateway' && env.AI_GATEWAY_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    return null
+  }
+  if (!explicitProvider && env.OPENROUTER_API_KEY?.trim()) {
+    return { provider: 'openrouter', modelId: DEFAULT_OPENROUTER_FREE_MODEL }
+  }
+  if (explicitProvider === 'openrouter' && env.OPENROUTER_API_KEY?.trim()) {
+    return { provider: 'openrouter', modelId: DEFAULT_OPENROUTER_FREE_MODEL }
+  }
+  return null
+}
+
 export function hasEnvModelFallback(env: NodeJS.ProcessEnv = process.env): boolean {
-  const provider = env.PAPA_AI_PROVIDER ?? 'gateway'
-  const model = env.PAPA_AI_MODEL?.trim()
-  if (!model) return false
-  if (provider === 'google') return Boolean(env.GOOGLE_GENERATIVE_AI_API_KEY?.trim())
-  if (provider === 'openai') return Boolean(env.OPENAI_API_KEY?.trim())
-  if (provider === 'anthropic') return Boolean(env.ANTHROPIC_API_KEY?.trim())
-  if (provider === 'openrouter') return Boolean(env.OPENROUTER_API_KEY?.trim())
-  if (provider === 'ollama') return env.NODE_ENV !== 'production'
-  if (provider === 'gateway') return Boolean(env.AI_GATEWAY_API_KEY?.trim())
-  return false
+  return resolveEnvFallbackMeta(env) !== null
 }
 
 export type ResolvedModel = {
@@ -606,10 +635,11 @@ export async function resolveModelForOwner(
   }
 
   if (opts.fallbackModelFromEnv && hasEnvModelFallback(env)) {
+    const meta = resolveEnvFallbackMeta(env)
     return {
       model: opts.fallbackModelFromEnv(),
-      provider: env.PAPA_AI_PROVIDER ?? 'gateway',
-      modelId: env.PAPA_AI_MODEL?.trim() ?? 'default',
+      provider: meta?.provider ?? env.PAPA_AI_PROVIDER ?? 'gateway',
+      modelId: meta?.modelId ?? env.PAPA_AI_MODEL?.trim() ?? 'default',
       source: 'env',
     }
   }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { navigate } from '../../app/router'
 import { resetDemoAccount, runDemoScenario } from '../../shared/proactive/api'
 import { useConfirmDialog } from '../../shared/proactive/ConfirmDialog'
@@ -10,48 +10,38 @@ export type V3CanvasTab = 'calendar' | 'study' | 'expenses' | 'hub' | 'ops'
 
 interface DemoMission {
   id: DemoScenarioId
-  titleEn: string
-  titleVi: string
-  descEn: string
-  descVi: string
+  title: string
+  desc: string
   route: string
-  canvas?: V3CanvasTab
+  canvas: V3CanvasTab
 }
 
 const MISSIONS: DemoMission[] = [
   {
     id: 'study-calendar-triage',
-    titleEn: 'Standing Goals, Dot Citations & .ics Triage',
-    titleVi: 'Mục tiêu thường trực, trích dẫn & lịch .ics',
-    descEn: 'Seeds 3 standing goals (with wait_until), epistemic gaps, citations & L1 micro-pills.',
-    descVi: 'Nạp 3 mục tiêu (có wait_until), khoảng trống chưa xác minh, trích dẫn & micro-pills.',
+    title: '1. Mục tiêu thường trực & lịch .ics',
+    desc: 'Nạp mục tiêu có wait_until, deadline CS329/SE373, trích dẫn và hội thoại mẫu.',
     route: '/',
     canvas: 'study',
   },
   {
     id: 'expense-budget-guard',
-    titleEn: 'Personal Budget 88% & Bill Guard',
-    titleVi: 'Cảnh báo ngân sách 88% & Hóa đơn',
-    descEn: 'Seeds real-schema expenses over 80% budget plus a recurring bill due in 48 hours.',
-    descVi: 'Tạo giao dịch chi tiêu thực vượt 80% hạn mức và hóa đơn định kỳ sắp đến hạn.',
+    title: '2. Cảnh báo ngân sách 88% & hóa đơn',
+    desc: 'Giao dịch thực vượt ngưỡng 80% hạn mức và hóa đơn định kỳ sắp đến hạn 48 giờ.',
     route: '/',
     canvas: 'expenses',
   },
   {
     id: 'mcp-hitl-safety',
-    titleEn: 'Quiet Hours, Receipts, Connector & L3 Lock',
-    titleVi: 'Biên lai Notion 24h, Connector & Khóa L3',
-    descEn: '3-line receipts + Undo 24h, just-in-time GitHub hint, and L3 hard-locked confirm.',
-    descVi: 'Biên lai 3 dòng kèm Hoàn tác 24h, gợi ý nối GitHub đúng lúc và khóa cứng L3.',
+    title: '3. Giờ yên lặng, L2 Hoàn tác & Khóa L3',
+    desc: 'Đệm giờ mưa tự động L2, gợi ý GitHub MCP đúng lúc và khóa cứng gửi tin L3.',
     route: '/',
     canvas: 'hub',
   },
   {
     id: 'adaptive-watcher-memory',
-    titleEn: 'Custom Watcher, Silent Log & Promotion',
-    titleVi: 'Watcher tùy chỉnh, Chặn nhiễu & Thăng hạng L2',
-    descEn: 'Seeds proactive watchers, Why Silent proof entries, and L1→L2 promotion offer.',
-    descVi: 'Tạo Watcher, nhật ký chặn nhiễu minh bạch và đề xuất thăng hạng L1→L2.',
+    title: '4. Watcher tùy chỉnh & thăng hạng L1→L2',
+    desc: 'Tạo Watcher theo dõi .ics, nhật ký chặn nhiễu và đề xuất lên L2.',
     route: '/',
     canvas: 'ops',
   },
@@ -59,36 +49,57 @@ const MISSIONS: DemoMission[] = [
 
 export default function DemoMissionDrawer({
   onSelectCanvas,
-  inline = false,
+  sidebar = false,
 }: {
   onSelectCanvas?: (tab: V3CanvasTab) => void
-  inline?: boolean
+  sidebar?: boolean
 }) {
   const { pushToast } = useUndoToast()
   const confirm = useConfirmDialog()
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<DemoScenarioId | null>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    if (open) {
+      if (!dialog.open) dialog.showModal()
+    } else if (dialog.open) {
+      dialog.close()
+      window.setTimeout(() => triggerRef.current?.focus(), 0)
+    }
+  }, [open])
 
   async function runMission(mission: DemoMission) {
     setBusyId(mission.id)
     try {
       await runDemoScenario(mission.id)
       setActiveId(mission.id)
+      setOpen(false)
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       window.dispatchEvent(new Event('papa:goals-refresh'))
+      window.dispatchEvent(new Event('papa:conversations-refresh'))
       window.dispatchEvent(new Event('papa:attention-refresh'))
       window.dispatchEvent(new Event('papa:study-refresh'))
       window.dispatchEvent(new Event('papa:expenses-refresh'))
       window.dispatchEvent(new Event('papa:calendar-refresh'))
       window.dispatchEvent(new Event('papa:outbound-refresh'))
       navigate(mission.route)
-      if (mission.canvas && onSelectCanvas) onSelectCanvas(mission.canvas)
+      onSelectCanvas?.(mission.canvas)
+      window.setTimeout(
+        () =>
+          window.dispatchEvent(
+            new CustomEvent('papa:select-canvas', { detail: { tab: mission.canvas } }),
+          ),
+        0,
+      )
       pushToast({
-        title: `Đã chạy: ${mission.titleVi}`,
-        detail: mission.titleEn,
+        title: `Đã chạy: ${mission.title}`,
         tone: 'emerald',
-        durationMs: 4500,
+        durationMs: 3800,
       })
     } catch (error) {
       pushToast({
@@ -103,9 +114,10 @@ export default function DemoMissionDrawer({
   }
 
   async function handleReset() {
+    setOpen(false)
     const ok = await confirm({
-      title: 'Đặt lại dữ liệu Demo? · Reset Demo?',
-      body: 'Xóa toàn bộ mục tiêu, tín hiệu, biên lai L2 và kịch bản mẫu chỉ trong tài khoản sandbox demo@papa.local.',
+      title: 'Đặt lại dữ liệu Demo?',
+      body: 'Xóa mục tiêu, tín hiệu, hộp thư, hội thoại và kịch bản mẫu trong tài khoản sandbox demo@papa.local.',
       confirmLabel: 'Đặt lại Demo',
       cancelLabel: 'Hủy',
     })
@@ -116,6 +128,7 @@ export default function DemoMissionDrawer({
       setActiveId(null)
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       window.dispatchEvent(new Event('papa:goals-refresh'))
+      window.dispatchEvent(new Event('papa:conversations-refresh'))
       window.dispatchEvent(new Event('papa:attention-refresh'))
       window.dispatchEvent(new Event('papa:study-refresh'))
       window.dispatchEvent(new Event('papa:expenses-refresh'))
@@ -123,9 +136,8 @@ export default function DemoMissionDrawer({
       window.dispatchEvent(new Event('papa:outbound-refresh'))
       pushToast({
         title: 'Đã đặt lại môi trường Demo',
-        detail: 'Sandbox demo@papa.local đã sạch dữ liệu.',
         tone: 'emerald',
-        durationMs: 4000,
+        durationMs: 3500,
       })
     } catch {
       pushToast({ title: 'Chưa thể đặt lại Demo', tone: 'danger', durationMs: 4000 })
@@ -135,60 +147,71 @@ export default function DemoMissionDrawer({
   }
 
   return (
-    <div className={inline ? 'demo-inline-wrap' : undefined}>
+    <>
       <button
+        ref={triggerRef}
         type="button"
-        className={inline ? 'demo-header-btn' : 'demo-fab'}
+        className={sidebar ? 'harness-row harness-row-demo' : 'secondary papa-btn-sm'}
+        aria-haspopup="dialog"
         aria-expanded={open}
         data-demo-launcher="true"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => setOpen(true)}
       >
         <Icon name="bolt" />
-        <span>Demo</span>
+        <span className="harness-row-label">Kịch bản Demo</span>
+        <span className="harness-row-meta">Sandbox</span>
       </button>
 
-      {open && (
-        <aside
-          className={inline ? 'demo-drawer demo-drawer-top' : 'demo-drawer'}
-          aria-label="Interactive Demo Missions"
-        >
+      <dialog
+        ref={dialogRef}
+        className="demo-modal-backdrop"
+        aria-labelledby="demo-modal-title"
+        onCancel={(e) => {
+          e.preventDefault()
+          setOpen(false)
+        }}
+      >
+        <button
+          type="button"
+          className="papa-dialog-scrim"
+          aria-label="Đóng cửa sổ kịch bản Demo"
+          onClick={() => setOpen(false)}
+        />
+        <div className="demo-modal-card">
           <div className="demo-drawer-head">
             <div>
-              <h2>Interactive Demo · PAPA v3</h2>
-              <p>Isolated account demo@papa.local · 4 guided scenarios</p>
+              <h2 id="demo-modal-title">Kịch bản Demo (Sandbox)</h2>
+              <p>Tài khoản cô lập demo@papa.local, 4 kịch bản thực tế</p>
             </div>
             <button
               type="button"
-              className="papa-undo-dismiss"
-              aria-label="Close Demo Drawer"
+              className="harness-icon-btn"
+              aria-label="Đóng"
               onClick={() => setOpen(false)}
             >
-              ×
+              <Icon name="close" />
             </button>
           </div>
 
           <div className="demo-mission-list">
-            {MISSIONS.map((mission, idx) => (
+            {MISSIONS.map((mission) => (
               <div
                 key={mission.id}
                 className="demo-mission-card"
                 data-active={activeId === mission.id ? 'true' : undefined}
               >
                 <div className="demo-mission-title">
-                  <strong>
-                    {idx + 1}. {mission.titleEn}
-                  </strong>
+                  <strong>{mission.title}</strong>
                 </div>
-                <p className="demo-mission-vi">{mission.titleVi}</p>
-                <p>{mission.descEn}</p>
-                <p>{mission.descVi}</p>
+                <p>{mission.desc}</p>
                 <div className="demo-mission-foot">
                   <button
                     type="button"
+                    className="papa-btn-sm"
                     disabled={busyId !== null}
                     onClick={() => void runMission(mission)}
                   >
-                    {busyId === mission.id ? 'Đang chạy…' : 'Run Scenario'}
+                    {busyId === mission.id ? 'Đang chạy…' : 'Chạy kịch bản'}
                   </button>
                 </div>
               </div>
@@ -197,8 +220,7 @@ export default function DemoMissionDrawer({
 
           <div className="demo-drawer-footer">
             <span className="source-label source-label-sandbox">
-              <span className="source-label-dot" aria-hidden="true" />
-              <strong>Sandbox</strong>
+              <strong>Dữ liệu thử nghiệm</strong>
             </span>
             <button
               type="button"
@@ -206,11 +228,11 @@ export default function DemoMissionDrawer({
               disabled={busyId !== null}
               onClick={() => void handleReset()}
             >
-              {busyId === 'reset' ? 'Đang đặt lại…' : 'Reset Demo'}
+              {busyId === 'reset' ? 'Đang đặt lại…' : 'Đặt lại Demo'}
             </button>
           </div>
-        </aside>
-      )}
-    </div>
+        </div>
+      </dialog>
+    </>
   )
 }

@@ -78,6 +78,9 @@ export function registerProactiveModule(app: FastifyInstance, options: RegisterP
     app.get('/api/proactive/silent-log', async (_request, reply) =>
       reply.code(503).send({ code: 'proactive-unavailable' }),
     )
+    app.get('/api/proactive/rpd-budget', async (_request, reply) =>
+      reply.code(503).send({ code: 'proactive-unavailable' }),
+    )
     return { sse: null }
   }
 

@@ -195,10 +195,13 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
 
   async function handleToggleGoal(goal: StandingGoal) {
     setBusyGoalId(goal.id)
+    setGoalNotice('')
     try {
       await updateGoal(goal.id, { status: goal.status === 'paused' ? 'active' : 'paused' })
       window.dispatchEvent(new Event('papa:goals-refresh'))
       await refresh()
+    } catch (err) {
+      setGoalNotice(err instanceof Error ? err.message : 'Chưa cập nhật được trạng thái mục tiêu.')
     } finally {
       setBusyGoalId(null)
     }
@@ -206,11 +209,14 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
 
   async function handleDeleteGoal(goal: StandingGoal) {
     setBusyGoalId(goal.id)
+    setGoalNotice('')
     try {
       await deleteGoal(goal.id)
       window.dispatchEvent(new Event('papa:goals-refresh'))
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       await refresh()
+    } catch (err) {
+      setGoalNotice(err instanceof Error ? err.message : 'Chưa xóa được mục tiêu.')
     } finally {
       setBusyGoalId(null)
     }

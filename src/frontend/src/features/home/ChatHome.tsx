@@ -10,10 +10,10 @@ import {
 } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { navigate } from '../../app/router'
 import { WidgetRegistry } from '../../shared/genui/WidgetRegistry'
 import type { GenerativeWidget } from '../../shared/genui/types'
 import { readNdjson } from '../../shared/ndjson'
+import { Icon } from '../../shared/ui/Icon'
 
 const DEFAULT_CONVERSATION_ID = '00000000-0000-0000-0000-000000000000'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -112,24 +112,28 @@ const SLASH_COMMANDS: SlashCommand[] = [
 ]
 
 const STARTER_PROMPTS = [
-  'Kiểm tra deadline .ics & mục tiêu cần ưu tiên tuần này',
-  'Tổng quan chi tiêu tháng này và hóa đơn sắp tới',
-  'Tạo mục tiêu dài hạn theo dõi tiến độ đồ án',
-  'Kiểm tra thông báo đang chờ qua OS Companion',
+  'Kiểm tra deadline .ics & ưu tiên tuần này',
+  'Tổng quan chi tiêu tháng & hóa đơn 48h',
+  'Tạo mục tiêu theo dõi tiến độ đồ án',
+  'Rà thông báo mới qua OS Companion',
 ]
+
+function compactModelName(model: string | null): string {
+  if (!model) return 'Chưa có key AI'
+  const parts = model.split('/')
+  return parts[parts.length - 1] ?? model
+}
 
 export function ChatHome({
   conversationId,
   appointmentId,
   headerSlot,
-  inlineStreamSlot,
   onSelectCanvas,
   onOpenBriefing,
 }: {
   conversationId: string
   appointmentId?: string
   headerSlot?: ReactNode
-  inlineStreamSlot?: ReactNode
   onSelectCanvas?: (tab: 'calendar' | 'study' | 'expenses' | 'hub' | 'ops') => void
   onOpenBriefing?: () => void
 }) {
@@ -142,6 +146,7 @@ export function ChatHome({
   const [statusLine, setStatusLine] = useState('')
   const [error, setError] = useState('')
   const [byokReady, setByokReady] = useState<boolean | null>(null)
+  const [activeModel, setActiveModel] = useState<string | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -152,10 +157,21 @@ export function ChatHome({
       const res = await fetch('/api/byok/providers', { cache: 'no-store' })
       if (!res.ok) return
       const data = (await res.json()) as {
-        providers?: unknown[]
+        providers?: { defaultModel?: string; isPrimary?: boolean }[]
         serverFallbackAvailable?: boolean
+        serverFallbackModel?: string | null
       }
-      setByokReady(Boolean((data.providers?.length ?? 0) > 0 || data.serverFallbackAvailable))
+      const primary = data.providers?.find((p) => p.isPrimary) ?? data.providers?.[0]
+      if (primary?.defaultModel) {
+        setByokReady(true)
+        setActiveModel(primary.defaultModel)
+      } else if (data.serverFallbackAvailable) {
+        setByokReady(true)
+        setActiveModel(data.serverFallbackModel ?? 'default')
+      } else {
+        setByokReady(false)
+        setActiveModel(null)
+      }
     } catch {
       // Optional check.
     }
@@ -231,6 +247,11 @@ export function ChatHome({
     setSlashIndex(0)
   }, [slashQuery])
 
+  function openHub() {
+    if (onSelectCanvas) onSelectCanvas('hub')
+    else window.dispatchEvent(new CustomEvent('papa:select-canvas', { detail: { tab: 'hub' } }))
+  }
+
   function runSlashCommand(item: SlashCommand) {
     setInput('')
     if (item.action === 'prompt' && item.prompt) {
@@ -292,7 +313,10 @@ export function ChatHome({
 
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string }
-        if (data.code === 'byok-required') setByokReady(false)
+        if (data.code === 'byok-required') {
+          setByokReady(false)
+          setActiveModel(null)
+        }
         throw new Error(data.error || `Yêu cầu thất bại (HTTP ${res.status}).`)
       }
 
@@ -384,44 +408,20 @@ export function ChatHome({
     }
   }
 
+  const slashOpen = matchingSlash.length > 0
+
   return (
     <section className="hero-chat" aria-label="Hội thoại với PAPA">
       {headerSlot}
 
       <div className="hero-chat-scroll">
         <div className="hero-chat-inner">
-          {byokReady === false && (
-            <div role="status" className="chat-byok-banner">
-              <span>
-                Chưa có API key AI (BYOK). Thêm OpenRouter <code className="papa-code">:free</code>,
-                Gemini, OpenAI, Claude hoặc Ollama để trò chuyện.
-              </span>
-              <button
-                type="button"
-                className="secondary papa-btn-sm"
-                onClick={() => {
-                  if (onSelectCanvas) onSelectCanvas('hub')
-                  else {
-                    window.dispatchEvent(
-                      new CustomEvent('papa:select-canvas', { detail: { tab: 'hub' } }),
-                    )
-                    navigate('/')
-                  }
-                }}
-              >
-                Mở BYOK &amp; MCP
-              </button>
-            </div>
-          )}
-
-          {inlineStreamSlot}
-
           {turns.length === 0 && !busy && (
             <div className="hero-greeting">
               <h1>Hôm nay mình giúp gì cho bạn?</h1>
               <p>
                 Hỏi trực tiếp, giao mục tiêu dài hạn, hoặc gõ <code className="papa-code">/</code>{' '}
-                để mở nhanh Lịch, Học tập, Chi tiêu và Kết nối.
+                để mở nhanh công cụ.
               </p>
               <div className="chat-starter-grid">
                 {STARTER_PROMPTS.map((prompt) => (
@@ -431,7 +431,7 @@ export function ChatHome({
                     className="chat-starter-chip"
                     onClick={() => void sendMessage(prompt)}
                   >
-                    {prompt}
+                    <span>{prompt}</span>
                   </button>
                 ))}
               </div>
@@ -444,7 +444,7 @@ export function ChatHome({
                 <div className="chat-bubble-user">{turn.message}</div>
                 <div className="chat-bubble-assistant">
                   {turn.steps && turn.steps.length > 0 && (
-                    <details className="chat-steps">
+                    <details className="harness-steps">
                       <summary>Đã kiểm tra {turn.steps.length} bước</summary>
                       <ul>
                         {turn.steps.map((s, i) => (
@@ -470,8 +470,7 @@ export function ChatHome({
                   )}
                   {(turn.response.provider || turn.response.latencyMs) && (
                     <small className="chat-meta">
-                      {turn.response.provider ?? 'ai'}
-                      {turn.response.model ? `, ${turn.response.model}` : ''}
+                      {turn.response.model ? compactModelName(turn.response.model) : 'ai'}
                       {turn.response.latencyMs ? `, ${turn.response.latencyMs}ms` : ''}
                     </small>
                   )}
@@ -487,7 +486,7 @@ export function ChatHome({
                   </small>
                 )}
                 {streamingSteps.length > 0 && (
-                  <details className="chat-steps" open>
+                  <details className="harness-steps" open>
                     <summary>Đang kiểm tra ({streamingSteps.length} bước)</summary>
                     <ul>
                       {streamingSteps.map((s, i) => (
@@ -520,11 +519,17 @@ export function ChatHome({
             </p>
           )}
 
-          {matchingSlash.length > 0 && (
-            <div className="slash-palette" role="listbox" aria-label="Lệnh nhanh">
+          {slashOpen && (
+            <div
+              id="papa-slash-listbox"
+              className="slash-palette"
+              role="listbox"
+              aria-label="Lệnh nhanh"
+            >
               {matchingSlash.map((item, idx) => (
                 <button
                   key={item.cmd}
+                  id={`papa-slash-opt-${idx}`}
                   type="button"
                   role="option"
                   aria-selected={idx === slashIndex}
@@ -543,20 +548,58 @@ export function ChatHome({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="chat-composer" data-demo-composer="true">
+          <form onSubmit={handleSubmit} className="harness-composer" data-demo-composer="true">
             <textarea
               ref={inputRef}
               rows={1}
               value={input}
               disabled={busy}
+              role="combobox"
+              aria-expanded={slashOpen}
+              aria-controls="papa-slash-listbox"
+              aria-activedescendant={slashOpen ? `papa-slash-opt-${slashIndex}` : undefined}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Nhắn PAPA hoặc gõ / để mở công cụ…"
               aria-label="Nhập tin nhắn cho PAPA"
             />
-            <button type="submit" disabled={busy || !input.trim()}>
-              {busy ? 'Đang gửi…' : 'Gửi'}
-            </button>
+            <div className="harness-composer-bar">
+              <div className="harness-composer-left">
+                <button
+                  type="button"
+                  className="harness-composer-tool"
+                  aria-label="Mở danh sách lệnh nhanh"
+                  title="Lệnh nhanh (/)"
+                  onClick={() => {
+                    setInput('/')
+                    inputRef.current?.focus()
+                  }}
+                >
+                  <Icon name="plus" />
+                </button>
+                <button
+                  type="button"
+                  className="harness-model-chip"
+                  data-ready={byokReady ? 'true' : 'false'}
+                  onClick={openHub}
+                  title="Cấu hình nhà cung cấp AI & BYOK"
+                >
+                  <span>
+                    {byokReady === null ? 'Đang kiểm tra model…' : compactModelName(activeModel)}
+                  </span>
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                className="harness-send-btn"
+                disabled={busy || !input.trim()}
+                aria-label={busy ? 'Đang gửi' : 'Gửi tin nhắn'}
+                title="Gửi (Enter)"
+              >
+                <Icon name="send" />
+              </button>
+            </div>
           </form>
         </div>
       </div>

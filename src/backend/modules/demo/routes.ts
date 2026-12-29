@@ -215,6 +215,22 @@ async function wipeSandboxOwnerData(client: PoolClient, ownerId: string) {
 
   if (isUuid(ownerId)) {
     const {
+      rows: [inbox],
+    } = await client.query<{ ok: boolean }>(
+      "SELECT to_regclass('public.actionable_inbox') IS NOT NULL AS ok",
+    )
+    if (inbox?.ok) {
+      await client.query('DELETE FROM actionable_inbox WHERE recipient = $1::uuid', [ownerId])
+    }
+    const {
+      rows: [chat],
+    } = await client.query<{ ok: boolean }>(
+      "SELECT to_regclass('public.agent_chat_turns') IS NOT NULL AS ok",
+    )
+    if (chat?.ok) {
+      await client.query('DELETE FROM agent_chat_turns WHERE recipient = $1::uuid', [ownerId])
+    }
+    const {
       rows: [appt],
     } = await client.query<{ ok: boolean }>(
       "SELECT to_regclass('public.appointment_cases') IS NOT NULL AS ok",
@@ -309,6 +325,72 @@ function addDaysVn(days: number): string {
   const base = new Date(`${getVietnamDateString(new Date())}T00:00:00Z`)
   base.setUTCDate(base.getUTCDate() + days)
   return base.toISOString().slice(0, 10)
+}
+
+async function seedDemoInboxAndConversations(client: PoolClient, ownerId: string) {
+  if (!isUuid(ownerId)) return
+  const now = Date.now()
+  const {
+    rows: [inboxReg],
+  } = await client.query<{ ok: boolean }>(
+    "SELECT to_regclass('public.actionable_inbox') IS NOT NULL AS ok",
+  )
+  if (inboxReg?.ok) {
+    await client.query(
+      `INSERT INTO actionable_inbox (id, recipient, title, body, path, case_kind, case_id, dedupe_key, created_at)
+       VALUES
+         ($1::uuid, $4::uuid, '[CS329] Lab 3 còn ~18 giờ', '[Mô phỏng] Lịch học .ics phát hiện deadline Lab 3: Agentic Tool Evaluation vào ngày mai. Khung trống phù hợp: 19:30–21:00 sau họp nhóm.', '/hoc-tap', 'study', NULL, $5, now() - interval '20 minutes'),
+         ($2::uuid, $4::uuid, 'Ngân sách tháng chạm 88%', '[Mô phỏng] Đã chi 4.400.000đ / 5.000.000đ. Hóa đơn Internet & Điện (480.000đ) đến hạn trong 48 giờ tới.', '/chi-tieu', 'finance', NULL, $6, now() - interval '55 minutes'),
+         ($3::uuid, $4::uuid, 'Đệm đi mưa +15p cho lịch gặp GVHD', '[Mô phỏng] Dự báo mưa 85% tuyến Thủ Đức. PAPA đã tự lùi giờ nhắc nội bộ từ 10p lên 25p (có thể hoàn tác trong 24 giờ).', '/ca-nhan', 'appointment', NULL, $7, now() - interval '90 minutes')
+       ON CONFLICT (recipient, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
+      [
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        ownerId,
+        `demo-inbox-study-${now}`,
+        `demo-inbox-finance-${now}`,
+        `demo-inbox-rain-${now}`,
+      ],
+    )
+  }
+
+  const {
+    rows: [chatReg],
+  } = await client.query<{ ok: boolean }>(
+    "SELECT to_regclass('public.agent_chat_turns') IS NOT NULL AS ok",
+  )
+  if (chatReg?.ok) {
+    const convoStudy = randomUUID()
+    const convoFinance = randomUUID()
+    await client.query(
+      `INSERT INTO agent_chat_turns (recipient, conversation_id, id, message, response, created_at)
+       VALUES
+         ($1::uuid, $2::uuid, $3::uuid, 'Ưu tiên deadline CS329 & lịch tối nay giúp mình', $6::jsonb, now() - interval '35 minutes'),
+         ($1::uuid, $4::uuid, $5::uuid, 'Soát ngân sách tháng này dưới 5 triệu', $7::jsonb, now() - interval '3 hours')`,
+      [
+        ownerId,
+        convoStudy,
+        randomUUID(),
+        convoFinance,
+        randomUUID(),
+        JSON.stringify({
+          answer:
+            '**[Mô phỏng]** Mình đối chiếu lịch học `.ics` và lịch cá nhân:\n\n- **CS329 Lab 3** còn khoảng **18 giờ** (hạn ngày mai 18:00).\n- Tối nay có **Họp nhóm Đồ án** đến 19:00, nên khung tập trung tốt nhất là **19:30–21:00**.\n- Chưa xác minh được thời lượng bài lab vì chưa nối Moodle WebService.',
+          provider: 'openrouter',
+          model: 'nvidia/nemotron-3.5-super-vl:free',
+          latencyMs: 1420,
+        }),
+        JSON.stringify({
+          answer:
+            '**[Mô phỏng]** Tình hình chi tiêu tháng này:\n\n- Đã chi **4.400.000đ / 5.000.000đ** (**88%** hạn mức).\n- Còn hóa đơn **Internet & Điện phòng trọ (480.000đ)** đến hạn trong **2 ngày**.\n- Nếu thanh toán khoản này, bạn sẽ còn lại **120.000đ** cho các ngày còn lại của tháng.',
+          provider: 'openrouter',
+          model: 'nvidia/nemotron-3.5-super-vl:free',
+          latencyMs: 1280,
+        }),
+      ],
+    )
+  }
 }
 
 async function seedStudyCalendarTriage(client: PoolClient, ownerId: string) {
@@ -407,6 +489,7 @@ async function seedStudyCalendarTriage(client: PoolClient, ownerId: string) {
     reason: 'Chưa có bài tập mới ngoài 2 deadline đang theo dõi; giữ yên lặng.',
     skipNotify: true,
   })
+  await seedDemoInboxAndConversations(client, ownerId)
 }
 
 async function seedExpenseBudgetGuard(client: PoolClient, ownerId: string) {
@@ -458,6 +541,17 @@ async function seedExpenseBudgetGuard(client: PoolClient, ownerId: string) {
     { skipEnqueue: true },
   )
   await runExpenseBudgetRipple(client, ownerId, s2)
+  await seedGoalForScenario(client, ownerId, {
+    title: 'Giữ chi tiêu tháng dưới 5 triệu',
+    description: 'Cảnh báo sớm khi chạm ngưỡng 80% hạn mức hoặc có hóa đơn định kỳ sắp đến hạn.',
+    domain: 'finance',
+    priority: 'high',
+    linkedSources: ['expenses'],
+    lastDecision: 'act',
+    lastReason: 'Đã chi 88% hạn mức tháng và còn hóa đơn 480.000đ.',
+    nextCheckOffsetHours: 6,
+  })
+  await seedDemoInboxAndConversations(client, ownerId)
 }
 
 async function seedMcpHitlSafety(client: PoolClient, ownerId: string) {
@@ -590,6 +684,7 @@ async function seedMcpHitlSafety(client: PoolClient, ownerId: string) {
       ],
     },
   })
+  await seedDemoInboxAndConversations(client, ownerId)
 }
 
 async function seedAdaptiveWatcherMemory(client: PoolClient, ownerId: string) {
@@ -618,6 +713,17 @@ async function seedAdaptiveWatcherMemory(client: PoolClient, ownerId: string) {
        mode = 'prepare', consecutive_approved = 3, promotion_offered_at = now(), updated_at = now()`,
     [ownerId],
   )
+  await seedGoalForScenario(client, ownerId, {
+    title: 'Nhắc deadline học tập trước 48h',
+    description: 'Theo dõi lịch học .ics theo watcher định kỳ và đề xuất khung ôn buổi sáng.',
+    domain: 'study',
+    priority: 'medium',
+    linkedSources: ['study_ics'],
+    lastDecision: 'act',
+    lastReason: 'Áp dụng sở thích buổi sáng 08:00–11:00 đã học.',
+    nextCheckOffsetHours: 4,
+  })
+  await seedDemoInboxAndConversations(client, ownerId)
 }
 
 async function seedV3Showcase(client: PoolClient, ownerId: string) {
@@ -979,6 +1085,7 @@ async function seedV3Showcase(client: PoolClient, ownerId: string) {
        mode = 'prepare', consecutive_approved = 3, promotion_offered_at = now(), updated_at = now()`,
     [ownerId],
   )
+  await seedDemoInboxAndConversations(client, ownerId)
 }
 
 export function registerDemoModule(app: FastifyInstance, options: RegisterDemoOptions) {

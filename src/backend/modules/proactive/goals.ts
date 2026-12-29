@@ -572,12 +572,17 @@ export function registerGoalsModule(
              WHERE status = 'active'
                AND (next_check_at IS NULL OR next_check_at <= now())
              ORDER BY next_check_at ASC NULLS FIRST
-             LIMIT 25`,
+             LIMIT 50`,
           )
+          const exhaustedOwners = new Set<string>()
           for (const row of rows) {
+            if (exhaustedOwners.has(row.owner_id)) continue
             try {
               const allowed = await canConsumeBackgroundRpd(pool, row.owner_id, 1)
-              if (!allowed) continue
+              if (!allowed) {
+                exhaustedOwners.add(row.owner_id)
+                continue
+              }
               await evaluateGoalById(pool, row.owner_id, row.id, { boss })
             } catch (err) {
               app.log.warn(

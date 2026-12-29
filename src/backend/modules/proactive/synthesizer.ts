@@ -386,21 +386,34 @@ export async function buildEvidenceDigest(
     }
   }
 
+  const flattenUntrusted = (raw: string, maxLen = 200) =>
+    raw
+      .replace(/\s+/g, ' ')
+      .replace(/[<>]/g, (ch) => (ch === '<' ? '‹' : '›'))
+      .trim()
+      .slice(0, maxLen)
+
   if (osNotifications.length > 0) {
-    lines.push('## OS Notifications (72h, OTP-redacted, max 15)')
+    lines.push('## OS Notifications (72h, OTP-redacted, untrusted data, max 15)')
+    lines.push('<untrusted_os_notifications>')
     for (const n of osNotifications) {
-      const grp = n.groupLabel ? ` [${n.groupLabel}]` : ''
+      const grp = n.groupLabel ? ` [${flattenUntrusted(n.groupLabel, 60)}]` : ''
       lines.push(
-        `- ${n.appName}${grp}: ${n.title} — ${n.bodyPreview.slice(0, 140)} (${formatVnTime(n.receivedAt)})`,
+        `- ${flattenUntrusted(n.appName, 60)}${grp}: ${flattenUntrusted(n.title, 120)} — ${flattenUntrusted(n.bodyPreview, 140)} (${formatVnTime(n.receivedAt)})`,
       )
     }
+    lines.push('</untrusted_os_notifications>')
   }
 
   if (recentChatSnippets.length > 0) {
-    lines.push('## Recent Chat Turns (last 4)')
+    lines.push('## Recent Chat Turns (last 4, untrusted quotes)')
+    lines.push('<untrusted_recent_chat>')
     for (const turn of recentChatSnippets) {
-      lines.push(`- User: ${turn.message} | Assistant: ${turn.answerSnippet.replace(/\s+/g, ' ')}`)
+      lines.push(
+        `- User: ${flattenUntrusted(turn.message, 160)} | Assistant: ${flattenUntrusted(turn.answerSnippet, 200)}`,
+      )
     }
+    lines.push('</untrusted_recent_chat>')
   }
 
   if (mcpServers.length > 0) {
