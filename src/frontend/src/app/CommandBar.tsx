@@ -71,7 +71,7 @@ export function CommandBar({
       {
         id: 'nav-hub',
         group: 'Điều hướng',
-        label: 'BYOK & Custom MCP Hub',
+        label: 'BYOK, MCP Hub & Đẩy chủ động',
         hint: '/ket-noi',
         run: () => navigate('/ket-noi'),
       },
@@ -92,7 +92,7 @@ export function CommandBar({
       {
         id: 'nav-ops',
         group: 'Điều hướng',
-        label: 'Hoạt động nền, Watchers & Tự chủ',
+        label: 'Mục tiêu dài hạn, Watchers & Nhật ký',
         hint: '/hoat-dong-nen',
         run: () => navigate('/hoat-dong-nen'),
       },
@@ -280,9 +280,7 @@ export function CommandBar({
 
         <div className="cmd-list" role="listbox">
           {groups.length === 0 ? (
-            <p className="empty" style={{ padding: '16px' }}>
-              Không tìm thấy lệnh phù hợp.
-            </p>
+            <p className="papa-empty">Không tìm thấy lệnh phù hợp.</p>
           ) : (
             groups.map((group) => (
               <div key={group.name}>

@@ -138,15 +138,33 @@ test(
        VALUES ($1, 'test-mcp', 'Test MCP', 'streamable_http', 'https://example.com/mcp', 'mcp-header-fixture', 'mcp-env-fixture')`,
       [id],
     )
+    await pool.query(
+      `INSERT INTO standing_goals (owner_id, title, description, domain, priority, status, linked_sources, next_check_at)
+       VALUES ($1, 'Track UIT capstone', 'Keep final demo milestones clear', 'study', 'high', 'active', '["study_ics","calendar"]'::jsonb, now() + interval '1 day')`,
+      [id],
+    )
+    await pool.query(
+      `INSERT INTO outbound_channels (owner_id, kind, label, target_id, endpoint_url, secret_ciphertext, secret_hint, enabled, min_severity)
+       VALUES ($1, 'webhook', 'Test Webhook', NULL, 'https://hooks.example.com/papa', 'outbound-cipher-fixture', '****x9', true, 'attention')`,
+      [id],
+    )
+    await pool.query(
+      `INSERT INTO os_notification_events (owner_id, app_name, group_label, title, body_preview, received_at, dedupe_key)
+       VALUES ($1, 'Zalo', 'Capstone Group', 'Meeting note', 'Review slides at 18:00', now(), 'privacy-notif-1')`,
+      [id],
+    )
     const exported = await request('/api/auth/data/export', { cookie: current })
     assert.equal(exported.statusCode, 200, exported.body)
     assert.equal(exported.json().account.id, id)
     assert.equal(exported.json().agent_conversational_memories.length, 1)
     assert.equal(exported.json().personal_profiles[0].display_name, 'Test profile')
     assert.equal(exported.json().appointment_calendar_connections.length, 1)
+    assert.equal(exported.json().standing_goals.length, 1)
+    assert.equal(exported.json().outbound_channels.length, 1)
+    assert.equal(exported.json().os_notification_events.length, 1)
     assert.doesNotMatch(
       exported.body,
-      /password_hash|refresh_token_ciphertext|calendar-fixture|api_key_ciphertext|headers_ciphertext|env_ciphertext|byok-cipher-fixture|mcp-header-fixture|mcp-env-fixture/,
+      /password_hash|refresh_token_ciphertext|calendar-fixture|api_key_ciphertext|headers_ciphertext|env_ciphertext|secret_ciphertext|byok-cipher-fixture|mcp-header-fixture|mcp-env-fixture|outbound-cipher-fixture/,
     )
     assert.equal((await post('/api/auth/memory', { enabled: false }, current)).statusCode, 204)
     const disabled = (await request('/api/auth/data/export', { cookie: current })).json()
@@ -185,6 +203,18 @@ test(
     )
     assert.equal(
       (await pool.query('SELECT 1 FROM mcp_servers WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM standing_goals WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM outbound_channels WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM os_notification_events WHERE owner_id=$1', [id])).rowCount,
       0,
     )
     await assert.rejects(

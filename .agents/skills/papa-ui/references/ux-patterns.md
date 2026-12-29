@@ -19,9 +19,10 @@ Interaction architecture for PAPA's full-SPA proactive workspace.
 
 ## 3. Zero-Prompt Living Briefing (`/`)
 - Opens immediately with deterministic backend data (`GET /api/briefing/current`)—zero spinner-blocked LLM call on page load:
-  1. **Pulse Strip:** 1-line `tabular-nums` health summary (`N cần 1 chạm · M đã tự xử lý · K lịch hôm nay · Ví an toàn đến …`).
-  2. **Decision Queue:** max **3** prioritized cross-domain cards actionable inline on `/`. Eligible L1 cards group under a **`Duyệt nhanh (N)`** batch bar; L3 cards stay visually isolated with explicit confirmation.
-  3. **Auto-Acted Digest:** collapsible receipt of recent L2 background edits with inline **Hoàn tác** button and **Earned Autonomy** promotion chip when offered (`consecutive_approved >= 3`).
+  1. **Pulse Strip:** 1-line `tabular-nums` health summary (`N cần 1 chạm · G mục tiêu · W chờ kiểm tra · D deadline 72h · S đã chặn nhiễu`).
+  2. **`GoalsBar`:** Scrollable horizontal strip of active `Standing Goals` with self-scheduled wait badges (`Chờ dd/mm` / `Đang canh`), inline `+ Mục tiêu` popover, and `Đánh giá ngay`.
+  3. **Decision Queue:** max **3** prioritized threaded Dot cards (`↳ <goalTitle>`, inline citations, calm amber `Chưa xác minh:` epistemic gap callout, Just-in-Time connector hint, and 2–3 micro-pills). Eligible L1 cards group under a **`Duyệt nhanh (N)`** batch bar; L3 cards stay visually isolated with explicit confirmation.
+  4. **3-Line Notion Receipts Digest:** collapsible receipt of recent L2 / approved actions showing emerald check status, max 3 bullet links, trace link, **`Hoàn tác 24h`**, and **Earned Autonomy** promotion chip (`consecutive_approved >= 3`).
 
 ## 4. Real-Time SSE Updates & Calm Interruption
 - A single authenticated `EventSource` (`GET /api/events`) updates the Ambient Signal Dot, Pulse Strip, Decision Queue, and Undo Ledger immediately on backend `papa_owner_events` notifications.

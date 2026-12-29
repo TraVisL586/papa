@@ -42,4 +42,12 @@ All components compose from `references/tokens.md` and `references/surfaces.md` 
 
 ## 8. Bilingual Demo Mission Drawer
 - Lazy-loaded via `React.lazy()` strictly when `PAPA_DEMO_MODE=1`.
-- Crisp **EN/VI** mission titles + 1-line explanations for the 4 portfolio missions (`proactive-triage`, `genui-shopping`, `hitl-calendar`, `adaptive-memory`), `Run Scenario` buttons, and `Reset Demo`. Uses subtle `data-demo-*` anchors—no full-screen tutorial blocker.
+- Crisp **EN/VI** mission titles + 1-line explanations for the 4 portfolio missions, `Run Scenario` buttons, and `Reset Demo`. Uses subtle `data-demo-*` anchors—no full-screen tutorial blocker.
+
+## 9. PAPA v3 Proactive Primitives
+- **`GoalsBar`:** Horizontal scrollable pills for active `StandingGoal` rows displaying self-scheduled wait badges (`Chờ dd/mm` / `Đang canh`), inline `+ Mục tiêu` quick-create popover, and `Đánh giá ngay` trigger.
+- **Dot Briefing Card:** Threaded `↳ <goalTitle>` eyebrow, tier pill + domain mineral pill (`study`, `finance`, `personal`, `mcp`, `os`, `system`), inline clickable citation chips, and 2–3 micro-pills (`Duyệt 1 chạm` / `Xác nhận L3`, `Nhắc lại sau`, `Trao đổi`, `Bỏ qua`).
+- **Epistemic Gap Callout:** Subtle calm amber hairline box prefixed with **`Chưa xác minh:`** so unverified claims are never disguised as facts.
+- **Just-in-Time Connector Card:** Info-tinted inline prompt suggesting an optional connector (e.g., GitHub) with 1-click jump to Hub and *"Vẫn tiếp tục được với dữ liệu đã có"*.
+- **3-Line Notion Receipt:** Completed L2 / approved cards show emerald check status, max 3 bullet lines with links, trace link, and **`Hoàn tác 24h`**.
+- **Hub 3 Sub-Tabs:** **BYOK** (highlighting OpenRouter `:free` with 1-click fill), **MCP Hub** (searchable/filterable presets + Custom MCP form + risk acknowledgment), and **Đẩy chủ động** (Telegram Bot / HTTPS Webhook channels with masked secret hint).

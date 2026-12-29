@@ -6,7 +6,7 @@ import type { DemoScenarioId } from '../../shared/proactive/types'
 import { useUndoToast } from '../../shared/proactive/UndoToast'
 import { Icon } from '../../shared/ui/Icon'
 
-export type V2CanvasTab = 'calendar' | 'study' | 'expenses' | 'hub' | 'ops'
+export type V3CanvasTab = 'calendar' | 'study' | 'expenses' | 'hub' | 'ops'
 
 interface DemoMission {
   id: DemoScenarioId
@@ -15,16 +15,16 @@ interface DemoMission {
   descEn: string
   descVi: string
   route: string
-  canvas?: V2CanvasTab
+  canvas?: V3CanvasTab
 }
 
 const MISSIONS: DemoMission[] = [
   {
     id: 'study-calendar-triage',
-    titleEn: 'Study .ics × Calendar Free-Slot Triage',
-    titleVi: 'Deadline .ics × Lịch trống cá nhân',
-    descEn: 'Seeds UIT Moodle .ics deadlines, finds free slots, and creates batch L1 triage cards.',
-    descVi: 'Tạo deadline .ics kiểu Courses UIT, tìm khung giờ trống và thẻ L1 duyệt nhanh.',
+    titleEn: 'Standing Goals, Dot Citations & .ics Triage',
+    titleVi: 'Mục tiêu thường trực, trích dẫn & lịch .ics',
+    descEn: 'Seeds 3 standing goals (with wait_until), epistemic gaps, citations & L1 micro-pills.',
+    descVi: 'Nạp 3 mục tiêu (có wait_until), khoảng trống chưa xác minh, trích dẫn & micro-pills.',
     route: '/',
     canvas: 'study',
   },
@@ -39,19 +39,19 @@ const MISSIONS: DemoMission[] = [
   },
   {
     id: 'mcp-hitl-safety',
-    titleEn: 'Quiet Hours, L2 Undo & L3 Hard-Lock',
-    titleVi: 'Giờ yên lặng, L2 Hoàn tác & Khóa L3',
-    descEn: 'Meeting deferral + urgent rain +15m L2 buffer + L3 locked Calendar/Zalo confirmation.',
-    descVi: 'Hoãn nhiễu khi họp, đệm mưa L2 kèm Hoàn tác và khóa L3 gửi tin Zalo / ghi lịch.',
+    titleEn: 'Quiet Hours, Receipts, Connector & L3 Lock',
+    titleVi: 'Biên lai Notion 24h, Connector & Khóa L3',
+    descEn: '3-line receipts + Undo 24h, just-in-time GitHub hint, and L3 hard-locked confirm.',
+    descVi: 'Biên lai 3 dòng kèm Hoàn tác 24h, gợi ý nối GitHub đúng lúc và khóa cứng L3.',
     route: '/',
     canvas: 'hub',
   },
   {
     id: 'adaptive-watcher-memory',
-    titleEn: 'Custom Watcher, Memory & Promotion',
-    titleVi: 'Watcher tùy chỉnh, Bộ nhớ & Thăng hạng L2',
-    descEn: 'Seeds a proactive watcher, learned preference, and L1→L2 earned autonomy chip.',
-    descVi: 'Tạo Proactive Watcher tùy chỉnh, bộ nhớ học được và đề xuất thăng hạng L1→L2.',
+    titleEn: 'Custom Watcher, Silent Log & Promotion',
+    titleVi: 'Watcher tùy chỉnh, Chặn nhiễu & Thăng hạng L2',
+    descEn: 'Seeds proactive watchers, Why Silent proof entries, and L1→L2 promotion offer.',
+    descVi: 'Tạo Watcher, nhật ký chặn nhiễu minh bạch và đề xuất thăng hạng L1→L2.',
     route: '/',
     canvas: 'ops',
   },
@@ -60,7 +60,7 @@ const MISSIONS: DemoMission[] = [
 export default function DemoMissionDrawer({
   onSelectCanvas,
 }: {
-  onSelectCanvas?: (tab: V2CanvasTab) => void
+  onSelectCanvas?: (tab: V3CanvasTab) => void
 }) {
   const { pushToast } = useUndoToast()
   const confirm = useConfirmDialog()
@@ -74,10 +74,12 @@ export default function DemoMissionDrawer({
       await runDemoScenario(mission.id)
       setActiveId(mission.id)
       window.dispatchEvent(new Event('papa:briefing-refresh'))
+      window.dispatchEvent(new Event('papa:goals-refresh'))
       window.dispatchEvent(new Event('papa:attention-refresh'))
       window.dispatchEvent(new Event('papa:study-refresh'))
       window.dispatchEvent(new Event('papa:expenses-refresh'))
       window.dispatchEvent(new Event('papa:calendar-refresh'))
+      window.dispatchEvent(new Event('papa:outbound-refresh'))
       navigate(mission.route)
       if (mission.canvas && onSelectCanvas) onSelectCanvas(mission.canvas)
       pushToast({
@@ -101,7 +103,7 @@ export default function DemoMissionDrawer({
   async function handleReset() {
     const ok = await confirm({
       title: 'Đặt lại dữ liệu Demo? · Reset Demo?',
-      body: 'Xóa toàn bộ tín hiệu, biên lai L2 và kịch bản mẫu chỉ trong tài khoản sandbox demo@papa.local.',
+      body: 'Xóa toàn bộ mục tiêu, tín hiệu, biên lai L2 và kịch bản mẫu chỉ trong tài khoản sandbox demo@papa.local.',
       confirmLabel: 'Đặt lại Demo',
       cancelLabel: 'Hủy',
     })
@@ -111,10 +113,12 @@ export default function DemoMissionDrawer({
       await resetDemoAccount()
       setActiveId(null)
       window.dispatchEvent(new Event('papa:briefing-refresh'))
+      window.dispatchEvent(new Event('papa:goals-refresh'))
       window.dispatchEvent(new Event('papa:attention-refresh'))
       window.dispatchEvent(new Event('papa:study-refresh'))
       window.dispatchEvent(new Event('papa:expenses-refresh'))
       window.dispatchEvent(new Event('papa:calendar-refresh'))
+      window.dispatchEvent(new Event('papa:outbound-refresh'))
       pushToast({
         title: 'Đã đặt lại môi trường Demo',
         detail: 'Sandbox demo@papa.local đã sạch dữ liệu.',
@@ -145,7 +149,7 @@ export default function DemoMissionDrawer({
         <aside className="demo-drawer" aria-label="Interactive Demo Missions">
           <div className="demo-drawer-head">
             <div>
-              <h2>Interactive Demo · Sandbox</h2>
+              <h2>Interactive Demo · PAPA v3</h2>
               <p>Isolated account demo@papa.local · 4 guided scenarios</p>
             </div>
             <button
@@ -170,7 +174,7 @@ export default function DemoMissionDrawer({
                     {idx + 1}. {mission.titleEn}
                   </strong>
                 </div>
-                <p style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{mission.titleVi}</p>
+                <p className="demo-mission-vi">{mission.titleVi}</p>
                 <p>{mission.descEn}</p>
                 <p>{mission.descVi}</p>
                 <div className="demo-mission-foot">
@@ -193,9 +197,8 @@ export default function DemoMissionDrawer({
             </span>
             <button
               type="button"
-              className="secondary"
+              className="secondary papa-btn-sm"
               disabled={busyId !== null}
-              style={{ fontSize: '0.78rem' }}
               onClick={() => void handleReset()}
             >
               {busyId === 'reset' ? 'Đang đặt lại…' : 'Reset Demo'}

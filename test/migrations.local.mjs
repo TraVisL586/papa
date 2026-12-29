@@ -88,6 +88,7 @@ const expectedMigrations = [
   '038_proactive_runtime.sql',
   '039_performance_indexes.sql',
   '040_papa_v2_core.sql',
+  '041_papa_v3_proactive_os.sql',
 ]
 
 // 1. Clean DB run + idempotency + --status verification against real migrations/
@@ -184,7 +185,10 @@ await withTempDatabase(async (dbUrl) => {
             to_regclass('public.autonomy_policies') AS autonomy_policies_table,
             to_regclass('public.proactive_action_ledger') AS action_ledger_table,
             to_regclass('public.proactive_briefings') AS briefings_table,
-            to_regclass('public.proactive_attention_log') AS attention_log_table`,
+            to_regclass('public.proactive_attention_log') AS attention_log_table,
+            to_regclass('public.standing_goals') AS standing_goals_table,
+            to_regclass('public.outbound_channels') AS outbound_channels_table,
+            to_regclass('public.os_notification_events') AS os_notification_events_table`,
   )
   assert.ok(authTable?.attempts_table)
   assert.ok(authTable?.life_signals_table)
@@ -192,6 +196,22 @@ await withTempDatabase(async (dbUrl) => {
   assert.ok(authTable?.action_ledger_table)
   assert.ok(authTable?.briefings_table)
   assert.ok(authTable?.attention_log_table)
+  assert.ok(authTable?.standing_goals_table)
+  assert.ok(authTable?.outbound_channels_table)
+  assert.ok(authTable?.os_notification_events_table)
+
+  const { rows: v3Indexes } = await queryDb(
+    dbUrl,
+    `SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY($1::text[])`,
+    [
+      [
+        'standing_goals_owner_status_next_idx',
+        'outbound_channels_owner_enabled_idx',
+        'os_notification_events_owner_processed_idx',
+      ],
+    ],
+  )
+  assert.equal(v3Indexes.length, 3)
 
   const { rows: perfIndexes } = await queryDb(
     dbUrl,
@@ -361,6 +381,12 @@ try {
         const watchers = await app.inject('/api/watchers')
         assert.equal(watchers.statusCode, 200)
         assert.deepEqual(watchers.json().watchers, [])
+        const goals = await app.inject('/api/goals')
+        assert.equal(goals.statusCode, 200)
+        assert.deepEqual(goals.json().goals, [])
+        const outbound = await app.inject('/api/outbound/channels')
+        assert.equal(outbound.statusCode, 200)
+        assert.deepEqual(outbound.json().channels, [])
       } finally {
         try {
           await app?.close()

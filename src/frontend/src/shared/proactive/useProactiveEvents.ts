@@ -52,6 +52,12 @@ export function useProactiveEvents(enabled: boolean): ProactiveConnectionState {
       if (evt.domain === 'personal') {
         window.dispatchEvent(new Event('papa:calendar-refresh'))
       }
+      if (evt.type === 'goal') {
+        window.dispatchEvent(new Event('papa:goals-refresh'))
+      }
+      if (evt.type === 'outbound') {
+        window.dispatchEvent(new Event('papa:outbound-refresh'))
+      }
       if (evt.type === 'action' && evt.payload?.tier === 'L2' && evt.payload?.canUndo === true) {
         const actionId =
           typeof evt.actionId === 'string'
@@ -121,6 +127,8 @@ export function useProactiveEvents(enabled: boolean): ProactiveConnectionState {
         'autonomy',
         'silent',
         'demo',
+        'goal',
+        'outbound',
       ]) {
         es.addEventListener(named, (e) => handleMessage(e as MessageEvent<string>))
       }

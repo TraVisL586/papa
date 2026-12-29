@@ -169,7 +169,6 @@ export function AppShell({
               className="brand"
               to={chat ? brandHref : '/'}
               aria-label={chat ? 'PAPA · Mở chat mới' : 'PAPA'}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}
               onClick={() => {
                 if (path.startsWith('/ca-nhan/cuoc-hen/')) {
                   try {
@@ -186,32 +185,30 @@ export function AppShell({
               }}
             >
               <PapaMark size={30} />
-              <span style={{ display: 'grid', lineHeight: 1.15 }}>
-                <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>
-                  PAPA
-                </strong>
+              <span className="brand-copy">
+                <strong className="brand-title">PAPA</strong>
                 <span>Trợ lý AI chủ động</span>
               </span>
             </AppLink>
           </div>
 
-          <nav aria-label="Điều hướng chính">
+          <nav className="top-nav-links" aria-label="Điều hướng chính">
             <AppLink className="nav-assistant" to="/" aria-current={inHome ? 'page' : undefined}>
-              <Icon name="sparkles" /> Trang chủ
+              <Icon name="sparkles" /> <span>Trang chủ</span>
             </AppLink>
             <AppLink
               className="nav-pill-link"
               to="/hop-thu"
               aria-current={inInbox ? 'page' : undefined}
             >
-              <Icon name="inbox" /> Hộp thư
+              <Icon name="inbox" /> <span>Hộp thư</span>
             </AppLink>
             <AppLink
               className="nav-pill-link"
               to="/hoat-dong-nen"
               aria-current={inOps ? 'page' : undefined}
             >
-              <Icon name="clock" /> Hoạt động nền
+              <Icon name="clock" /> <span>Hoạt động</span>
             </AppLink>
 
             <span className="nav-divider" aria-hidden="true" />
@@ -219,7 +216,7 @@ export function AppShell({
             <div className="papa-top-controls">
               <button
                 type="button"
-                className="papa-icon-btn"
+                className="papa-icon-btn papa-cmd-btn"
                 aria-label="Mở thanh lệnh nhanh (Ctrl+K)"
                 onClick={onOpenCommandBar}
               >
@@ -236,7 +233,7 @@ export function AppShell({
                 title={theme === 'dark' ? 'Atelier Ivory (Light)' : 'Obsidian (Dark)'}
                 onClick={onToggleTheme}
               >
-                <span aria-hidden="true" style={{ fontSize: '0.95rem', lineHeight: 1 }}>
+                <span className="papa-theme-glyph" aria-hidden="true">
                   {theme === 'dark' ? '☀' : '☾'}
                 </span>
               </button>

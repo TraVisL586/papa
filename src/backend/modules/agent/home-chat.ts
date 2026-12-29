@@ -8,6 +8,7 @@ import { GenerativeWidgetSchema, type GenerativeWidget } from '../../../shared/g
 import { redactSecrets } from '../byok/crypto.ts'
 import { ByokError, resolveModelForOwner } from '../byok/providers.ts'
 import { modelFromEnvironment } from './harness/ai-provider.ts'
+import { listGoals } from '../proactive/goals.ts'
 import {
   createConversationRepository,
   defaultConversationId,
@@ -21,7 +22,7 @@ const ChatInputSchema = z.object({
   resetContext: z.boolean().optional(),
 })
 
-function buildSystemPrompt(): string {
+function buildSystemPrompt(activeGoalsSummary: string): string {
   const vnNow = new Intl.DateTimeFormat('vi-VN', {
     weekday: 'long',
     day: '2-digit',
@@ -33,12 +34,15 @@ function buildSystemPrompt(): string {
   }).format(new Date())
 
   return [
-    'You are PAPA v2 — a flexible, AI-native, proactive personal assistant.',
+    'You are PAPA v3 — a unified, AI-native, proactive personal assistant.',
     `Current local time (Vietnam): ${vnNow} (Asia/Ho_Chi_Minh).`,
     'Reply naturally in the user language (usually concise Vietnamese, addressing yourself as "mình" and the user as "bạn").',
-    'You are NOT limited to fixed scenarios: compose core tools freely and call `discover_mcp_tools` whenever the user asks about connected services (Spotify, Courses UIT / Moodle, Zalo local MCP, Telegram, Obsidian, GitHub, Firefly III, Actual Budget, Screenpipe, ActivityWatch, Local OS Companion active window / UI tree, Vikunja, Paperless-ngx, Home Assistant, SearXNG, CalDAV, or any custom MCP).',
+    'You are NOT limited to fixed scenarios: compose core tools freely (`goal_manage`, `triage_run_now`, `calendar_read`, `expenses_summary`, `study_list_deadlines`, `watcher_list`, `zalo_draft_message`, `render_widget`) and call `discover_mcp_tools` whenever the user asks about connected services (Spotify, Courses UIT / Moodle, Zalo local MCP, Telegram, Obsidian, GitHub, Firefly III, Actual Budget, Screenpipe, ActivityWatch, Local OS Companion active window / UI tree / notifications, Vikunja, Paperless-ngx, Home Assistant, SearXNG, CalDAV, or any custom MCP).',
+    ...(activeGoalsSummary
+      ? [`Active Standing Goals (keep in mind when answering or triaging):\n${activeGoalsSummary}`]
+      : []),
     'Safety invariants (non-negotiable):',
-    '- Never fabricate live data; clearly label provenance (Live / MCP / Local OS / Simulated).',
+    '- Never fabricate live data; clearly label provenance (Live / MCP / Local OS / Simulated). Explicitly mention what cannot be verified.',
     '- Never bypass L3 HITL confirmation for external writes (Google Calendar), sending messages (Zalo/Telegram/Email), payments, deletions, or OS open/exec actions. Use `calendar_propose_write`, `zalo_draft_message`, or `invoke_mcp_tool` which safely queue confirmation cards.',
     '- When displaying structured lists, deadlines, tables, budgets, or drafts, emit clean `generic.*` widgets via the tools or `render_widget`.',
   ].join('\n')
@@ -174,10 +178,38 @@ export function registerUnifiedHomeChat(
       appointments: options.appointments,
     })
 
+    let activeGoalsSummary = ''
+    if (pool) {
+      try {
+        const {
+          rows: [hasGoals],
+        } = await pool.query<{ ok: boolean }>(
+          "SELECT to_regclass('public.standing_goals') IS NOT NULL AS ok",
+        )
+        if (hasGoals?.ok) {
+          const goals = (await listGoals(pool, ownerId))
+            .filter((g) => g.status === 'active')
+            .slice(0, 6)
+          if (goals.length > 0) {
+            activeGoalsSummary = goals
+              .map(
+                (g) =>
+                  `- [${g.priority}/${g.domain}] ${g.title}${g.lastDecision ? ` (last: ${g.lastDecision})` : ''}`,
+              )
+              .join('\n')
+          }
+        }
+      } catch {
+        activeGoalsSummary = ''
+      }
+    }
+
+    const systemInstructions = buildSystemPrompt(activeGoalsSummary)
+
     const runWithModel = async (modelToUse: typeof resolved.model) => {
       const agent = new ToolLoopAgent({
         model: modelToUse,
-        instructions: buildSystemPrompt(),
+        instructions: systemInstructions,
         tools,
         stopWhen: stepCountIs(6),
         maxRetries: 0,
@@ -191,7 +223,24 @@ export function registerUnifiedHomeChat(
       let fullText = ''
       for await (const part of stream.fullStream) {
         if (part.type === 'error') throw part.error
-        if (part.type === 'text-delta' && part.text) {
+        if (part.type === 'tool-call') {
+          writeLine?.({
+            type: 'step',
+            turnId,
+            label: `Gọi công cụ ${part.toolName}`,
+            detail:
+              typeof part.input === 'object' && part.input !== null
+                ? redactSecrets(JSON.stringify(part.input), []).slice(0, 160)
+                : '',
+          })
+        } else if (part.type === 'tool-result') {
+          writeLine?.({
+            type: 'step',
+            turnId,
+            label: `Hoàn tất ${part.toolName}`,
+            detail: 'Đã nhận dữ liệu phản hồi có cấu trúc.',
+          })
+        } else if (part.type === 'text-delta' && part.text) {
           fullText += part.text
           writeLine?.({ type: 'text', turnId, text: part.text })
         }

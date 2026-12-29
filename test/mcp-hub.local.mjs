@@ -157,7 +157,7 @@ try {
     headers: cookie ? { cookie } : {},
   })
   assert.equal(synced.statusCode, 200)
-  assert.equal(synced.json().toolCount, 7)
+  assert.equal(synced.json().toolCount, 8)
 
   // Trying to promote os_open_target to auto_with_undo MUST return 400 l3-hard-locked
   const promoAttempt = await app.inject({

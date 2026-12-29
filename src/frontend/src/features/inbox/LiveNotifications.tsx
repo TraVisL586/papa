@@ -122,14 +122,14 @@ export function LiveNotifications({ path }: { path: string }) {
       <AppLink
         className="nav-icon-link nav-inbox-link"
         to="/hop-thu"
-        aria-label="Hộp thư"
-        title="Hộp thư"
+        aria-label={count > 0 ? `Thông báo (${count} mới)` : 'Thông báo'}
+        title={count > 0 ? `Thông báo (${count} mới)` : 'Thông báo'}
         data-has-unread={count > 0 ? 'true' : undefined}
         aria-current={path === '/hop-thu' ? 'page' : undefined}
         onClick={() => setCount(0)}
       >
         <span key={pulse} className={pulse > 0 ? 'nav-inbox-icon is-ringing' : 'nav-inbox-icon'}>
-          <Icon name="inbox" />
+          <Icon name="bell" />
         </span>
         {count > 0 && (
           <span key={`badge-${count}`} className="notice-count" aria-label={count + ' tin mới'}>

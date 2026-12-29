@@ -5,6 +5,7 @@ import {
   captureWindowsUiaSnapshot,
   closeUiaHost,
   getActiveWindow,
+  listOsNotifications,
   listVisibleWindows,
   openSafeTarget,
   readClipboardText,
@@ -43,6 +44,31 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  },
+  {
+    name: 'os_list_notifications',
+    title: 'Read Filtered OS Notifications (L0)',
+    description:
+      'Read recent Windows 11 toast notifications via WinRT UserNotificationListener with strict on-device appAllowlist/groupKeywords filtering and automatic OTP/token redaction. Never touches Zalo Web sessions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        appAllowlist: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Optional lowercase app name substrings to allow (e.g. ["zalo","messenger"]).',
+        },
+        groupKeywords: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional group/subject keywords filter applied on-device before returning.',
+        },
         limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
       },
       additionalProperties: false,
@@ -130,6 +156,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       })
     } else if (name === 'os_list_windows') {
       payload = await listVisibleWindows(Number(args.limit ?? 20))
+    } else if (name === 'os_list_notifications') {
+      payload = await listOsNotifications({
+        appAllowlist: Array.isArray(args.appAllowlist) ? args.appAllowlist : [],
+        groupKeywords: Array.isArray(args.groupKeywords) ? args.groupKeywords : [],
+        limit: Number(args.limit ?? 20),
+      })
     } else if (name === 'os_read_clipboard') {
       payload = await readClipboardText(Number(args.maxChars ?? 4000))
     } else if (name === 'os_write_clipboard') {

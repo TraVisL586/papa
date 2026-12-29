@@ -22,10 +22,16 @@ export function newHomeChatHref(): string {
   return `/?cuoc-tro-chuyen=${nextId}`
 }
 
+type StepEntry = {
+  label: string
+  detail?: string
+}
+
 type TurnItem = {
   id: string
   message: string
   createdAt: string
+  steps?: StepEntry[]
   response: {
     answer: string
     widgets?: GenerativeWidget[]
@@ -36,10 +42,10 @@ type TurnItem = {
 }
 
 const STARTER_PROMPTS = [
-  'Kiểm tra các deadline .ics sắp đến hạn tuần này',
+  'Kiểm tra deadline .ics & mục tiêu cần ưu tiên tuần này',
   'Tổng quan chi tiêu tháng này & hóa đơn sắp tới',
-  'Soạn giúp mình tin nhắn Zalo xin phép nộp bài trễ 1 ngày',
-  'Kiểm tra xem cửa sổ nào đang mở trên máy qua OS Companion',
+  'Tạo mục tiêu dài hạn theo dõi tiến độ đồ án',
+  'Kiểm tra thông báo/cửa sổ đang mở qua OS Companion',
 ]
 
 export function ChatHome({
@@ -53,11 +59,13 @@ export function ChatHome({
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [streamingText, setStreamingText] = useState('')
+  const [streamingSteps, setStreamingSteps] = useState<StepEntry[]>([])
   const [streamingWidgets, setStreamingWidgets] = useState<GenerativeWidget[]>([])
   const [statusLine, setStatusLine] = useState('')
   const [error, setError] = useState('')
   const [byokReady, setByokReady] = useState<boolean | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   const checkByok = useCallback(async () => {
@@ -93,7 +101,10 @@ export function ChatHome({
     const onByok = () => void checkByok()
     const onPrefill = (event: Event) => {
       const text = (event as CustomEvent<{ text?: string }>).detail?.text
-      if (typeof text === 'string' && text.trim()) setInput(text)
+      if (typeof text === 'string' && text.trim()) {
+        setInput(text)
+        window.setTimeout(() => inputRef.current?.focus(), 0)
+      }
     }
     window.addEventListener('papa:byok-refresh', onByok)
     window.addEventListener('papa:prefill-prompt', onPrefill)
@@ -111,7 +122,7 @@ export function ChatHome({
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [turns.length, streamingText, streamingWidgets.length])
+  }, [turns.length, streamingText, streamingWidgets.length, streamingSteps.length])
 
   async function sendMessage(rawText?: string) {
     const message = (rawText ?? input).trim()
@@ -120,6 +131,7 @@ export function ChatHome({
     setError('')
     setInput('')
     setStreamingText('')
+    setStreamingSteps([])
     setStreamingWidgets([])
     setStatusLine('Đang kết nối mô hình…')
 
@@ -129,6 +141,7 @@ export function ChatHome({
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
         : `00000000-0000-4000-8000-${Date.now().toString(16).slice(-12).padStart(12, '0')}`
+    const collectedSteps: StepEntry[] = []
 
     try {
       const res = await fetch('/api/chat', {
@@ -157,12 +170,19 @@ export function ChatHome({
           const evt = chunk as {
             type?: string
             text?: string
+            label?: string
+            detail?: string
             message?: string
             widget?: GenerativeWidget
             turn?: TurnItem
           }
-          if (evt.type === 'status' && evt.message) setStatusLine(evt.message)
-          else if (evt.type === 'text' && evt.text) {
+          if (evt.type === 'status' && evt.message) {
+            setStatusLine(evt.message)
+          } else if (evt.type === 'step' && evt.label) {
+            const step = { label: evt.label, detail: evt.detail }
+            collectedSteps.push(step)
+            setStreamingSteps([...collectedSteps])
+          } else if (evt.type === 'text' && evt.text) {
             setStatusLine('')
             setStreamingText((prev) => prev + evt.text)
           } else if (evt.type === 'widget' && evt.widget) {
@@ -172,7 +192,7 @@ export function ChatHome({
           } else if (evt.type === 'error' && evt.message) {
             setError(evt.message)
           } else if (evt.type === 'done' && evt.turn) {
-            finalTurn = evt.turn
+            finalTurn = { ...evt.turn, steps: collectedSteps.length ? collectedSteps : undefined }
           }
         })
         if (finalTurn) setTurns((prev) => [...prev, finalTurn!])
@@ -182,12 +202,14 @@ export function ChatHome({
         setTurns((prev) => [...prev, turn])
       }
       window.dispatchEvent(new Event('papa:briefing-refresh'))
+      window.dispatchEvent(new Event('papa:goals-refresh'))
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setError(err instanceof Error ? err.message : 'Chưa gửi được tin nhắn.')
       }
     } finally {
       setStreamingText('')
+      setStreamingSteps([])
       setStreamingWidgets([])
       setStatusLine('')
       setBusy(false)
@@ -200,38 +222,16 @@ export function ChatHome({
   }
 
   return (
-    <section
-      className="home-chat-surface"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '12px',
-        padding: '16px',
-        height: '100%',
-      }}
-    >
+    <section className="chat-surface" aria-label="Hội thoại với PAPA">
       {byokReady === false && (
-        <div
-          role="status"
-          style={{
-            border: '1px solid var(--primary)',
-            borderRadius: '10px',
-            padding: '10px 12px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '10px',
-            flexWrap: 'wrap',
-            background: 'var(--surface)',
-          }}
-        >
-          <span style={{ fontSize: '0.86rem' }}>
-            Chưa có API key AI (BYOK). Thêm key Gemini, OpenAI, Anthropic, OpenRouter hoặc Ollama để
-            trò chuyện trực tiếp.
+        <div role="status" className="chat-byok-banner">
+          <span>
+            Chưa có API key AI (BYOK). Thêm OpenRouter <code className="papa-code">:free</code>,
+            Gemini, OpenAI, Claude hoặc Ollama để chat trực tiếp.
           </span>
           <button
             type="button"
-            className="secondary"
+            className="secondary papa-btn-sm"
             onClick={() => {
               window.dispatchEvent(
                 new CustomEvent('papa:select-canvas', { detail: { tab: 'hub' } }),
@@ -244,20 +244,20 @@ export function ChatHome({
         </div>
       )}
 
-      <div style={{ flex: 1, display: 'grid', gap: '14px', alignContent: 'start' }}>
+      <div className="chat-thread">
         {turns.length === 0 && !busy && (
-          <div style={{ display: 'grid', gap: '10px' }}>
-            <p style={{ margin: 0, color: 'var(--muted)', fontSize: '0.9rem' }}>
-              PAPA v2 kết hợp công cụ lõi (Lịch, Học tập .ics, Chi tiêu, Watchers) và Dynamic MCP
-              Hub. Thử nhanh một câu hỏi:
+          <div className="chat-welcome-card">
+            <h3>Hỏi hoặc giao việc dài hạn cho PAPA</h3>
+            <p>
+              Kết nối Lịch, Học tập (.ics), Chi tiêu, Standing Goals và Dynamic MCP Hub với cơ chế
+              tự chủ L0–L3 minh bạch.
             </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            <div className="chat-starter-grid">
               {STARTER_PROMPTS.map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
-                  className="secondary"
-                  style={{ fontSize: '0.82rem', textAlign: 'left' }}
+                  className="chat-starter-chip"
                   onClick={() => void sendMessage(prompt)}
                 >
                   {prompt}
@@ -268,31 +268,23 @@ export function ChatHome({
         )}
 
         {turns.map((turn) => (
-          <article key={turn.id} style={{ display: 'grid', gap: '8px' }}>
-            <div
-              style={{
-                justifySelf: 'end',
-                maxWidth: '85%',
-                padding: '9px 13px',
-                borderRadius: '14px 14px 4px 14px',
-                background: 'var(--primary)',
-                color: '#ffffff',
-                fontSize: '0.92rem',
-              }}
-            >
-              {turn.message}
-            </div>
-            <div
-              style={{
-                padding: '12px 14px',
-                border: '1px solid var(--border)',
-                borderRadius: '4px 14px 14px 14px',
-                background: 'var(--surface)',
-                display: 'grid',
-                gap: '10px',
-              }}
-            >
-              <div className="assistant-md" style={{ fontSize: '0.92rem', lineHeight: 1.55 }}>
+          <article key={turn.id} className="chat-turn">
+            <div className="chat-bubble-user">{turn.message}</div>
+            <div className="chat-bubble-assistant">
+              {turn.steps && turn.steps.length > 0 && (
+                <details className="chat-steps">
+                  <summary>▸ Đã kiểm tra {turn.steps.length} bước</summary>
+                  <ul>
+                    {turn.steps.map((s, i) => (
+                      <li key={`${s.label}-${i}`}>
+                        <span>{s.label}</span>
+                        {s.detail && <span>{s.detail}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              <div className="chat-md">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.response.answer}</ReactMarkdown>
               </div>
               {turn.response.widgets && turn.response.widgets.length > 0 && (
@@ -303,13 +295,7 @@ export function ChatHome({
                 />
               )}
               {(turn.response.provider || turn.response.latencyMs) && (
-                <small
-                  style={{
-                    color: 'var(--muted)',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '0.72rem',
-                  }}
-                >
+                <small className="chat-meta">
                   {turn.response.provider ?? 'ai'} · {turn.response.model ?? ''}
                   {turn.response.latencyMs ? ` · ${turn.response.latencyMs}ms` : ''}
                 </small>
@@ -319,23 +305,27 @@ export function ChatHome({
         ))}
 
         {busy && (
-          <article
-            style={{
-              padding: '12px 14px',
-              border: '1px solid var(--border)',
-              borderRadius: '12px',
-              background: 'var(--surface)',
-              display: 'grid',
-              gap: '8px',
-            }}
-          >
+          <article className="chat-bubble-assistant">
             {statusLine && (
-              <small style={{ color: 'var(--muted)' }} role="status">
+              <small className="chat-meta" role="status">
                 {statusLine}
               </small>
             )}
+            {streamingSteps.length > 0 && (
+              <details className="chat-steps" open>
+                <summary>▸ Đang kiểm tra ({streamingSteps.length} bước)</summary>
+                <ul>
+                  {streamingSteps.map((s, i) => (
+                    <li key={`${s.label}-${i}`}>
+                      <span>{s.label}</span>
+                      {s.detail && <span>{s.detail}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {streamingText && (
-              <div className="assistant-md" style={{ fontSize: '0.92rem', lineHeight: 1.55 }}>
+              <div className="chat-md">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingText}</ReactMarkdown>
               </div>
             )}
@@ -346,23 +336,23 @@ export function ChatHome({
       </div>
 
       {error && (
-        <p role="alert" style={{ margin: 0, color: 'var(--danger, #b42318)', fontSize: '0.86rem' }}>
+        <p role="alert" className="papa-alert papa-alert-danger">
           {error}
         </p>
       )}
 
-      <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+      <form onSubmit={handleSubmit} className="chat-composer">
         <input
+          ref={inputRef}
           type="text"
           value={input}
           disabled={busy}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Nhắn PAPA — hỏi lịch, deadline .ics, chi tiêu, hoặc bất kỳ MCP nào…"
+          placeholder="Nhắn PAPA — lịch, deadline .ics, mục tiêu, hoặc MCP…"
           aria-label="Nhập tin nhắn cho PAPA"
-          style={{ flex: 1, minHeight: '44px' }}
         />
-        <button type="submit" disabled={busy || !input.trim()} style={{ minHeight: '44px' }}>
-          {busy ? 'Đang trả lời…' : 'Gửi'}
+        <button type="submit" disabled={busy || !input.trim()}>
+          {busy ? 'Đang gửi…' : 'Gửi'}
         </button>
       </form>
     </section>

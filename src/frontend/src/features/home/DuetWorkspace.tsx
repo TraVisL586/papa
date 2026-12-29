@@ -82,26 +82,9 @@ export function DuetWorkspace({
 
       <div className="duet-grid">
         <section className="duet-left-pane" aria-label="Living Briefing và Trợ lý">
-          <div
-            style={{
-              flex: 1,
-              minHeight: 0,
-              overflowY: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-            }}
-          >
+          <div className="duet-left-scroll">
             <LivingBriefing onBriefingChange={onBriefingChange} onSelectCanvas={switchCanvas} />
-            <div
-              style={{
-                flex: '1 0 auto',
-                display: 'flex',
-                flexDirection: 'column',
-                minHeight: '22rem',
-              }}
-            >
-              {chatNode}
-            </div>
+            <div className="duet-chat-slot">{chatNode}</div>
           </div>
         </section>
 
@@ -130,11 +113,11 @@ export function DuetWorkspace({
                 </p>
               }
             >
-              {activeCanvas === 'calendar' && <Calendar account={account} />}
+              {activeCanvas === 'calendar' && <Calendar account={account} embedded />}
               {activeCanvas === 'study' && <StudyCanvas />}
               {activeCanvas === 'expenses' && <ExpensesCanvas />}
               {activeCanvas === 'hub' && <HubCanvas />}
-              {activeCanvas === 'ops' && <OpsPage />}
+              {activeCanvas === 'ops' && <OpsPage embedded />}
             </Suspense>
           </div>
         </section>

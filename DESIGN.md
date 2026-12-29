@@ -85,3 +85,9 @@ No external CDN font links are permitted. All fonts are bundled locally via `@fo
 
 ### Bilingual Interactive Demo Drawer
 - Lazy-loaded only when `PAPA_DEMO_MODE=1`. Presents the 4 portfolio missions in crisp **EN/VI** pairs with `Run Scenario`, `Reset Demo`, and subtle `data-demo-*` visual anchors—no brittle multi-step tour overlay.
+
+### PAPA v3 Unified Proactive Surfaces
+- **`GoalsBar`:** Horizontal scrollable pills for active `Standing Goals` with self-scheduled wait badges (`Chờ dd/mm` / `Đang canh`), inline `+ Mục tiêu` quick-create popover, and `Đánh giá ngay`.
+- **Threaded Dot Cards & Epistemic Honesty:** Briefing cards show `↳ <goalTitle>` breadcrumbs, inline clickable **citation chips**, calm amber **`Chưa xác minh:`** epistemic gap callouts, 2–3 compact **micro-pills** (`Duyệt 1 chạm`, `Nhắc lại sau`, `Trao đổi`, `Bỏ qua`), and optional **Just-in-Time Connector** cards (*"Vẫn tiếp tục được với dữ liệu đã có"*).
+- **3-Line Notion-Style Receipts:** Completed L2/approved actions render an emerald check status, up to 3 bullet lines with deep links, a trace link, and **`Hoàn tác 24h`**.
+- **Chat Trace & 3-Tab Hub:** `ChatHome` renders collapsible execution step traces (`▸ Đã kiểm tra N bước`) from NDJSON `step` chunks. `HubCanvas` unifies **BYOK** (highlighting OpenRouter `:free` with 1-click fill), **MCP Hub** (searchable presets + Custom MCP form + risk warnings), and **Đẩy chủ động** (Telegram Bot / HTTPS Webhook with masked secrets & severity threshold).

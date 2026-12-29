@@ -201,6 +201,9 @@ async function wipeSandboxOwnerData(client: PoolClient, ownerId: string) {
     'autonomy_policies',
     'life_signals',
     'proactive_watchers',
+    'standing_goals',
+    'outbound_channels',
+    'os_notification_events',
     'study_deadlines',
     'study_ics_feeds',
     'expense_entries',
@@ -453,6 +456,367 @@ async function seedAdaptiveWatcherMemory(client: PoolClient, ownerId: string) {
   )
 }
 
+async function seedV3Showcase(client: PoolClient, ownerId: string) {
+  const now = Date.now()
+  const monthKey = getVietnamDateString(new Date()).slice(0, 7)
+  const feedId = randomUUID()
+  const due1 = new Date(now + 18 * 3_600_000).toISOString()
+  const due2 = new Date(now + 44 * 3_600_000).toISOString()
+  const billDue = addDaysVn(2)
+
+  // Study .ics deadlines
+  await client.query(
+    `INSERT INTO study_ics_feeds (id, owner_id, label, source_kind, event_count, last_synced_at)
+     VALUES ($1::uuid, $2, 'Courses UIT (Demo .ics)', 'uploaded_ics', 2, now())`,
+    [feedId, ownerId],
+  )
+  await client.query(
+    `INSERT INTO study_deadlines (id, owner_id, feed_id, external_uid, course_name, title, due_at, status, source_label)
+     VALUES
+       ($1::uuid, $3, $4::uuid, 'demo-uit-cs329', 'CS329', 'Lab 3: Agentic Tool Evaluation', $5::timestamptz, 'upcoming', 'Mô phỏng'),
+       ($2::uuid, $3, $4::uuid, 'demo-uit-se373', 'SE373', 'Quiz Chương 4: Autonomy & Safety', $6::timestamptz, 'upcoming', 'Mô phỏng')`,
+    [randomUUID(), randomUUID(), ownerId, feedId, due1, due2],
+  )
+
+  // Expenses, recurring bill & monthly budget
+  await client.query(
+    `INSERT INTO monthly_budgets (owner_id, month_key, category, limit_vnd)
+     VALUES ($1, $2, '__total__', 5000000)
+     ON CONFLICT (owner_id, month_key, category) DO UPDATE SET limit_vnd = 5000000`,
+    [ownerId, monthKey],
+  )
+  await client.query(
+    `INSERT INTO expense_entries (owner_id, amount_vnd, kind, category, note, source)
+     VALUES
+       ($1, 2600000, 'expense', 'housing', 'Tiền trọ tháng này', 'demo'),
+       ($1, 1350000, 'expense', 'food', 'Ăn uống & cà phê', 'demo'),
+       ($1, 450000, 'expense', 'transport', 'Xăng xe & gửi xe', 'demo'),
+       ($1, 6500000, 'income', 'allowance', 'Trợ cấp & freelance', 'demo')`,
+    [ownerId],
+  )
+  await client.query(
+    `INSERT INTO recurring_bills (owner_id, label, amount_vnd, category, due_day, next_due_date)
+     VALUES ($1, 'Internet & Điện phòng trọ', 480000, 'bills', 28, $2::date)`,
+    [ownerId, billDue],
+  )
+
+  // Calendar events (for Duet right-pane calendar + rain buffer receipt)
+  const apptId = randomUUID()
+  if (isUuid(ownerId)) {
+    await client.query(
+      `INSERT INTO appointment_cases (id, recipient, source, event_ref, event, version, plan, remind_enabled, reminder_at)
+       VALUES
+         ($1::uuid, $3::uuid, 'sample', 'demo-meeting', $4::jsonb, 1, '{}'::jsonb, false, NULL),
+         ($2::uuid, $3::uuid, 'sample', 'demo-rain-appt', $5::jsonb, 1, $6::jsonb, true, $7::timestamptz)
+       ON CONFLICT (recipient, source, event_ref) DO UPDATE SET
+         event = EXCLUDED.event, plan = EXCLUDED.plan, updated_at = now()`,
+      [
+        randomUUID(),
+        apptId,
+        ownerId,
+        JSON.stringify({
+          title: 'Họp nhóm Đồ án',
+          status: 'online',
+          startAt: new Date(now + 3 * 3_600_000).toISOString(),
+          endAt: new Date(now + 4 * 3_600_000).toISOString(),
+          location: 'Google Meet',
+        }),
+        JSON.stringify({
+          title: 'Gặp giảng viên hướng dẫn',
+          status: 'in-person',
+          startAt: new Date(now + 2 * 3_600_000).toISOString(),
+          endAt: new Date(now + 3 * 3_600_000).toISOString(),
+          location: 'ĐH CNTT (UIT), Thủ Đức',
+        }),
+        JSON.stringify({
+          departureBufferMinutes: 25,
+          rainBufferApplied: true,
+          rainProbability: 85,
+        }),
+        new Date(now + 75 * 60_000).toISOString(),
+      ],
+    )
+  }
+
+  // Proactive Watcher
+  await client.query(
+    `INSERT INTO proactive_watchers (owner_id, name, description, source_kind, condition_spec, interval_minutes, tier, enabled, last_summary)
+     VALUES ($1, 'Nhắc deadline dưới 48h', 'Theo dõi lịch học .ics mỗi 60 phút', 'study_ics', '{"withinHours":48}'::jsonb, 60, 'L1', true, 'Phát hiện 2 deadline CS329 & SE373.')`,
+    [ownerId],
+  )
+
+  // Privacy-redacted OS Notification Events (OTP already masked)
+  await client.query(
+    `INSERT INTO os_notification_events (owner_id, app_name, group_label, title, body_preview, received_at, dedupe_key, processed)
+     VALUES
+       ($1, 'Zalo', 'Nhóm Đồ án UIT', 'Minh Khôi nhắc review PR #14', 'Tối nay 20:00 họp nhanh chốt demo nhé, mã tham gia [REDACTED_OTP]', now() - interval '25 minutes', $2, true),
+       ($1, 'Chrome', 'Courses UIT', 'Cập nhật lịch nộp Lab 3 CS329', 'Hạn nộp giữ nguyên ngày mai 18:00, đính kèm rubric đánh giá mới.', now() - interval '2 hours', $3, true)
+     ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
+    [ownerId, `demo-zalo-${now}`, `demo-chrome-${now}`],
+  )
+
+  // 3 Standing Goals (including 1 self-scheduled wait_until)
+  const goalStudyId = randomUUID()
+  const goalFinanceId = randomUUID()
+  const goalProjectId = randomUUID()
+  await client.query(
+    `INSERT INTO standing_goals
+       (id, owner_id, title, description, domain, priority, status, linked_sources, next_check_at, last_evaluated_at, last_decision, last_reason, context_notes)
+     VALUES
+       ($1::uuid, $4, 'Không lỡ deadline CS329 & SE373', 'Theo dõi lịch học .ics và tự đề xuất khung giờ trống trên lịch.', 'study', 'high', 'active', '["study_ics","calendar"]'::jsonb, now() + interval '4 hours', now(), 'act', 'Lab 3 CS329 còn ~18h và khớp lịch trống tối nay.', 'Ưu tiên khung 19:30–21:00'),
+       ($2::uuid, $4, 'Giữ chi tiêu tháng dưới 5 triệu', 'Cảnh báo sớm khi chạm ngưỡng 80% hạn mức hoặc có hóa đơn sắp đến hạn.', 'finance', 'medium', 'active', '["expenses"]'::jsonb, now() + interval '6 hours', now(), 'act', 'Đã chi 88% hạn mức tháng và còn hóa đơn 480.000đ.', 'Bao gồm tiền trọ & ăn uống'),
+       ($3::uuid, $4, 'Theo dõi PR & issue đồ án cuối kỳ', 'Tự động rà lại tiến độ nhóm trước buổi họp cuối tuần.', 'mcp', 'medium', 'active', '["github","os_notifications"]'::jsonb, now() + interval '18 hours', now(), 'wait_until', 'Chưa tới giờ họp chốt sprint; tự hẹn kiểm tra lại sau 18h.', 'Chờ nối GitHub MCP để đọc PR thật')`,
+    [goalStudyId, goalFinanceId, goalProjectId, ownerId],
+  )
+
+  // Signals
+  const { signal: studySig } = await emitLifeSignal(
+    client,
+    {
+      ownerId,
+      domain: 'study',
+      signalType: 'study.deadline_upcoming',
+      severity: 'attention',
+      dedupeKey: `demo:v3:study:${now}`,
+      payload: { courseName: 'CS329', title: 'Lab 3: Agentic Tool Evaluation', dueAt: due1 },
+    },
+    { skipEnqueue: true },
+  )
+  const { signal: financeSig } = await emitLifeSignal(
+    client,
+    {
+      ownerId,
+      domain: 'finance',
+      signalType: 'expense.budget_threshold',
+      severity: 'attention',
+      dedupeKey: `demo:v3:finance:${now}`,
+      payload: { monthKey, utilizationPct: 88 },
+    },
+    { skipEnqueue: true },
+  )
+  const { signal: projectSig } = await emitLifeSignal(
+    client,
+    {
+      ownerId,
+      domain: 'personal',
+      signalType: 'calendar.rain_risk',
+      severity: 'urgent',
+      dedupeKey: `demo:v3:l3:${now}`,
+      payload: { eventTitle: 'Họp nhóm Đồ án' },
+    },
+    { skipEnqueue: true },
+  )
+
+  // 3 Threaded Dot-style Briefing Cards (prepared)
+  await createPreparedAction(client, {
+    ownerId,
+    signalId: studySig.id,
+    actionClass: 'study_block_plan',
+    tier: 'L1',
+    riskLevel: 'medium',
+    title: '[CS329] Lab 3: Agentic Tool Evaluation (còn ~18h)',
+    summary:
+      'Lịch học .ics phát hiện deadline Lab 3 vào ngày mai. Đã tìm được khung trống 19:30–21:00 sau buổi họp nhóm.',
+    whyNow: 'Liên kết mục tiêu "Không lỡ deadline CS329 & SE373" · đối chiếu 2 nguồn.',
+    sourceLabel: 'Mô phỏng',
+    targetRoute: '/hoc-tap',
+    forwardPayload: {
+      domain: 'study',
+      goalId: goalStudyId,
+      goalTitle: 'Không lỡ deadline CS329 & SE373',
+      citations: [
+        {
+          label: '[CS329] Lab 3 (.ics)',
+          source: 'study_ics',
+          url: '/hoc-tap',
+          excerpt: 'Hạn nộp trong ~18 giờ tới',
+        },
+        {
+          label: 'Lịch: Họp nhóm Đồ án',
+          source: 'calendar',
+          url: '/ca-nhan',
+          excerpt: 'Kết thúc trước 19:00',
+        },
+      ],
+      epistemicGaps: [
+        'Chưa xác minh được thời lượng ước tính bài lab do chưa kết nối Moodle WebService.',
+      ],
+      microActions: [
+        { kind: 'approve', label: 'Khóa giờ ôn tập' },
+        { kind: 'snooze', label: 'Nhắc sau 2h', payload: { minutes: 120 } },
+        { kind: 'discuss', label: 'Trao đổi' },
+      ],
+      receiptSummary: [
+        'Đã đối chiếu lịch trống cá nhân',
+        'Liên kết deadline CS329 Lab 3',
+        'Chỉ ghi nhắc nội bộ (không sửa Google Calendar)',
+      ],
+    },
+  })
+
+  await createPreparedAction(client, {
+    ownerId,
+    signalId: financeSig.id,
+    actionClass: 'expense_budget_guard',
+    tier: 'L1',
+    riskLevel: 'medium',
+    title: `Ngân sách ${monthKey} chạm 88% (còn hóa đơn 480k)`,
+    summary:
+      'Đã chi 4.400.000đ / 5.000.000đ hạn mức tháng. Hóa đơn Internet & Điện (480.000đ) đến hạn sau 2 ngày.',
+    whyNow: 'Liên kết mục tiêu "Giữ chi tiêu tháng dưới 5 triệu".',
+    sourceLabel: 'Mô phỏng',
+    targetRoute: '/chi-tieu',
+    forwardPayload: {
+      domain: 'finance',
+      goalId: goalFinanceId,
+      goalTitle: 'Giữ chi tiêu tháng dưới 5 triệu',
+      citations: [
+        {
+          label: `Sổ chi tiêu ${monthKey}: 88%`,
+          source: 'expenses',
+          url: '/chi-tieu',
+          excerpt: '4.400.000đ / 5.000.000đ',
+        },
+        {
+          label: 'Hóa đơn: Internet & Điện',
+          source: 'expenses',
+          url: '/chi-tieu',
+          excerpt: `480.000đ · hạn ${billDue}`,
+        },
+      ],
+      epistemicGaps: [
+        'Chưa đồng bộ sao kê ngân hàng tự động; số liệu dựa trên sổ chi tiêu bạn nhập.',
+      ],
+      microActions: [
+        { kind: 'approve', label: 'Đánh dấu đã xem' },
+        { kind: 'snooze', label: 'Nhắc sáng mai', payload: { minutes: 720 } },
+        { kind: 'discuss', label: 'Phân tích' },
+      ],
+      receiptSummary: [
+        'Đã rà soát tổng chi tiêu tháng',
+        'Phát hiện hóa đơn 480.000đ sắp đến hạn',
+        'Không tự động thanh toán (khóa an toàn)',
+      ],
+    },
+  })
+
+  await createPreparedAction(client, {
+    ownerId,
+    signalId: projectSig.id,
+    actionClass: 'external_call_or_message',
+    tier: 'L3',
+    riskLevel: 'high',
+    title: 'Phản hồi nhóm Zalo Đồ án chốt lịch demo (Khóa L3)',
+    summary:
+      'Phát hiện tin nhắn từ Minh Khôi nhắc họp 20:00 để review PR #14. PAPA soạn sẵn phản hồi nhưng khóa cứng L3 — không bao giờ tự gửi.',
+    whyNow: 'Thông báo on-device đã ẩn mã OTP/token · hành động gửi tin luôn khóa L3.',
+    sourceLabel: 'Mô phỏng',
+    targetRoute: '/ket-noi',
+    forwardPayload: {
+      domain: 'os',
+      goalId: goalProjectId,
+      goalTitle: 'Theo dõi PR & issue đồ án cuối kỳ',
+      citations: [
+        {
+          label: 'Zalo [Nhóm Đồ án UIT]',
+          source: 'os_notifications',
+          url: '/hoat-dong-nen',
+          excerpt: 'Minh Khôi nhắc review PR #14 lúc 20:00',
+        },
+      ],
+      epistemicGaps: ['GitHub MCP chưa kết nối nên chưa xác minh trạng thái CI của PR #14.'],
+      connectorHint: {
+        presetId: 'github',
+        label: 'GitHub MCP',
+        reason: 'Kết nối để PAPA kiểm tra PR & CI tự động trước giờ họp nhóm.',
+        targetRoute: '/ket-noi',
+      },
+      microActions: [
+        { kind: 'approve', label: 'Xác nhận trực tiếp (L3)' },
+        { kind: 'snooze', label: 'Hoãn 2h', payload: { minutes: 120 } },
+        { kind: 'connect', label: 'Kết nối GitHub', payload: { presetId: 'github' } },
+      ],
+    },
+  })
+
+  // 2 Completed L2 Actions with 3-line Notion-style receipts + Undo 24h
+  const undoExpires = new Date(now + 24 * 3_600_000).toISOString()
+  await client.query(
+    `INSERT INTO proactive_action_ledger
+       (owner_id, signal_id, action_class, tier, status, risk_level, title, summary, why_now, source_label, target_route, forward_payload, undo_payload, undo_expires_at, executed_at)
+     VALUES
+       ($1, $2::uuid, 'appointment_rain_buffer', 'L2', 'applied', 'low',
+        'Đã tự cộng +15 phút đệm giờ đi (Gặp giảng viên)',
+        'Dự báo mưa 85% tuyến Thủ Đức — đã lùi giờ nhắc nội bộ từ 10 → 25 phút.',
+        'Chính sách L2 tự động kèm hoàn tác 24h.',
+        'Mô phỏng', '/ca-nhan',
+        $3::jsonb, $4::jsonb, $5::timestamptz, now() - interval '15 minutes'),
+       ($1, $6::uuid, 'alert_fold', 'L2', 'applied', 'low',
+        'Đã gộp 3 thông báo trùng từ Courses UIT',
+        'Gom các thông báo cập nhật cùng môn CS329 thành 1 thẻ duy nhất để tránh nhiễu.',
+        'Ngân sách chú ý tự động bảo vệ tập trung.',
+        'Mô phỏng', '/hoat-dong-nen',
+        $7::jsonb, $8::jsonb, $5::timestamptz, now() - interval '50 minutes')`,
+    [
+      ownerId,
+      projectSig.id,
+      JSON.stringify({
+        domain: 'personal',
+        receipt: {
+          statusLabel: 'Đã tự xử lý',
+          lines: [
+            { label: 'Cập nhật đệm xuất phát: 10p → 25p', url: '/ca-nhan' },
+            { label: 'Không chỉnh sửa Google Calendar bên ngoài' },
+            { label: 'Hoàn tác 1 chạm khả dụng trong 24 giờ', url: '/hoat-dong-nen' },
+          ],
+          traceUrl: '/hoat-dong-nen',
+        },
+      }),
+      JSON.stringify({ caseId: apptId, previousBufferMinutes: 10, appliedBufferMinutes: 15 }),
+      undoExpires,
+      studySig.id,
+      JSON.stringify({
+        domain: 'system',
+        receipt: {
+          statusLabel: 'Đã tự xử lý',
+          lines: [
+            { label: 'Gộp 3 thông báo CS329 trùng lặp' },
+            { label: 'Tiết kiệm 2 lần bật thông báo không cần thiết', url: '/hoat-dong-nen' },
+            { label: 'Hoàn tác để mở lại toàn bộ thông báo gốc' },
+          ],
+          traceUrl: '/hoat-dong-nen',
+        },
+      }),
+      JSON.stringify({ foldedCount: 3 }),
+    ],
+  )
+
+  // Silent log entries + Earned Autonomy L1->L2 promotion offer
+  await recordAttentionDecision(client, ownerId, {
+    signalType: 'study.feed_poll_unchanged',
+    domain: 'study',
+    decision: 'silent',
+    title: 'Kiểm tra lịch học Courses UIT định kỳ',
+    reason: 'Stage 0 hash không đổi; bỏ qua gọi LLM để tiết kiệm token BYOK.',
+    skipNotify: true,
+  })
+  await recordAttentionDecision(client, ownerId, {
+    signalType: 'mcp.digest_minor',
+    domain: 'mcp',
+    decision: 'deferred_quiet_hours',
+    title: 'Thông báo nhẹ từ hệ thống nền',
+    reason: 'Đã gộp vào Bản tin sống để giữ yên lặng ngoài giờ khẩn.',
+    skipNotify: true,
+  })
+  await client.query(
+    `INSERT INTO autonomy_policies (owner_id, action_class, mode, consecutive_approved, consecutive_reverted, promotion_offered_at, updated_at)
+     VALUES ($1, 'study_block_plan', 'prepare', 3, 0, now(), now())
+     ON CONFLICT (owner_id, action_class) DO UPDATE SET
+       mode = 'prepare', consecutive_approved = 3, promotion_offered_at = now(), updated_at = now()`,
+    [ownerId],
+  )
+}
+
 export function registerDemoModule(app: FastifyInstance, options: RegisterDemoOptions) {
   if (!options.enabled) return
   const { pool } = options
@@ -475,14 +839,30 @@ export function registerDemoModule(app: FastifyInstance, options: RegisterDemoOp
     reply.header('Cache-Control', 'no-store')
     if (!pool) return reply.code(503).send({ code: 'demo-unavailable' })
     const account = await ensureDemoAccount(pool)
+    let sandboxOwnerId = account.id
     if (options.createSessionForAccount) {
       await options.createSessionForAccount(account.id, reply, request)
-      return { ok: true, demoMode: true, account }
+    } else if (options.resolveOwnerId) {
+      sandboxOwnerId = options.resolveOwnerId(request, reply)
     }
-    const sandboxOwnerId = options.resolveOwnerId
-      ? options.resolveOwnerId(request, reply)
-      : account.id
-    return { ok: true, demoMode: true, account: { ...account, id: sandboxOwnerId } }
+    const {
+      rows: [existing],
+    } = await pool.query<{ total: number }>(
+      'SELECT count(*)::int AS total FROM standing_goals WHERE owner_id = $1',
+      [sandboxOwnerId],
+    )
+    if (!existing?.total) {
+      await transaction(pool, async (client: PoolClient) => {
+        await wipeSandboxOwnerData(client, sandboxOwnerId)
+        await seedV3Showcase(client, sandboxOwnerId)
+        await synthesizeBriefing(client, sandboxOwnerId)
+      })
+    }
+    return {
+      ok: true,
+      demoMode: true,
+      account: options.createSessionForAccount ? account : { ...account, id: sandboxOwnerId },
+    }
   })
 
   app.post('/api/demo/reset', async (request, reply) => {

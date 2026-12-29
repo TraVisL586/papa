@@ -71,6 +71,216 @@ export const DEMO_SCENARIO_IDS = [
 export const DemoScenarioIdSchema = z.enum(DEMO_SCENARIO_IDS)
 export type DemoScenarioId = z.infer<typeof DemoScenarioIdSchema>
 
+export const GOAL_PRIORITIES = ['low', 'medium', 'high'] as const
+export const GoalPrioritySchema = z.enum(GOAL_PRIORITIES)
+export type GoalPriority = z.infer<typeof GoalPrioritySchema>
+
+export const GOAL_STATUSES = ['active', 'paused', 'completed'] as const
+export const GoalStatusSchema = z.enum(GOAL_STATUSES)
+export type GoalStatus = z.infer<typeof GoalStatusSchema>
+
+export const WORTH_ACTING_DECISIONS = ['act', 'silent', 'wait_until'] as const
+export const WorthActingDecisionTypeSchema = z.enum(WORTH_ACTING_DECISIONS)
+export type WorthActingDecisionType = z.infer<typeof WorthActingDecisionTypeSchema>
+
+export const OUTBOUND_CHANNEL_KINDS = ['telegram', 'webhook'] as const
+export const OutboundChannelKindSchema = z.enum(OUTBOUND_CHANNEL_KINDS)
+export type OutboundChannelKind = z.infer<typeof OutboundChannelKindSchema>
+
+export const MICRO_ACTION_KINDS = ['approve', 'snooze', 'discuss', 'dismiss', 'connect'] as const
+export const MicroActionKindSchema = z.enum(MICRO_ACTION_KINDS)
+export type MicroActionKind = z.infer<typeof MicroActionKindSchema>
+
+export const BriefingCitationSchema = z
+  .object({
+    label: z.string().trim().min(1).max(120),
+    source: z.string().trim().min(1).max(80),
+    url: z.string().trim().max(400).nullable().optional(),
+    excerpt: z.string().trim().max(240).nullable().optional(),
+  })
+  .strict()
+export type BriefingCitation = z.infer<typeof BriefingCitationSchema>
+
+export const MicroActionSchema = z
+  .object({
+    kind: MicroActionKindSchema,
+    label: z.string().trim().min(1).max(80),
+    payload: z.record(z.unknown()).optional(),
+  })
+  .strict()
+export type MicroAction = z.infer<typeof MicroActionSchema>
+
+export const ActionReceiptLineSchema = z
+  .object({
+    label: z.string().trim().min(1).max(200),
+    url: z.string().trim().max(400).nullable().optional(),
+  })
+  .strict()
+export type ActionReceiptLine = z.infer<typeof ActionReceiptLineSchema>
+
+export const ActionReceiptSchema = z
+  .object({
+    statusLabel: z.string().trim().min(1).max(80),
+    lines: z.array(ActionReceiptLineSchema).max(5),
+    traceUrl: z.string().trim().max(240).nullable().optional(),
+  })
+  .strict()
+export type ActionReceipt = z.infer<typeof ActionReceiptSchema>
+
+export const ConnectorHintSchema = z
+  .object({
+    presetId: z.string().trim().min(1).max(80),
+    label: z.string().trim().min(1).max(120),
+    reason: z.string().trim().min(1).max(240),
+    targetRoute: z.string().trim().max(240).optional(),
+  })
+  .strict()
+export type ConnectorHint = z.infer<typeof ConnectorHintSchema>
+
+export const WorthActingDecisionSchema = z
+  .object({
+    decision: WorthActingDecisionTypeSchema,
+    reason: z.string().trim().min(1).max(400),
+    severity: SignalSeveritySchema.default('calm'),
+    waitUntilIso: z.string().datetime({ offset: true }).nullable().optional(),
+    actionClass: z.string().trim().min(1).max(120).default('goal_proactive_suggestion'),
+    tier: AutonomyTierSchema.default('L1'),
+    title: z.string().trim().max(200).optional(),
+    summary: z.string().trim().max(600).optional(),
+    whyNow: z.string().trim().max(320).optional(),
+    citations: z.array(BriefingCitationSchema).max(6).default([]),
+    epistemicGaps: z.array(z.string().trim().min(1).max(240)).max(6).default([]),
+    microActions: z.array(MicroActionSchema).max(4).default([]),
+    receiptSummary: z.array(z.string().trim().min(1).max(200)).max(3).optional(),
+    connectorHint: ConnectorHintSchema.nullable().optional(),
+    usedModel: z.string().trim().max(120).nullable().optional(),
+    fallbackUsed: z.boolean().optional(),
+  })
+  .strict()
+export type WorthActingDecision = z.infer<typeof WorthActingDecisionSchema>
+
+export const StandingGoalSchema = z
+  .object({
+    id: z.string().uuid(),
+    ownerId: z.string().min(1).max(128),
+    title: z.string().trim().min(1).max(160),
+    description: z.string().trim().max(1000).default(''),
+    domain: LifeDomainSchema.default('personal'),
+    priority: GoalPrioritySchema.default('medium'),
+    status: GoalStatusSchema.default('active'),
+    linkedSources: z.array(z.string().trim().min(1).max(80)).max(12).default([]),
+    nextCheckAt: z.string().datetime({ offset: true }).nullable().default(null),
+    lastEvaluatedAt: z.string().datetime({ offset: true }).nullable().default(null),
+    lastDecision: WorthActingDecisionTypeSchema.nullable().default(null),
+    lastReason: z.string().trim().max(600).nullable().default(null),
+    lastEvidenceHash: z.string().max(128).nullable().default(null),
+    contextNotes: z.string().max(2000).default(''),
+    createdAt: z.string().datetime({ offset: true }),
+    updatedAt: z.string().datetime({ offset: true }),
+  })
+  .strict()
+export type StandingGoal = z.infer<typeof StandingGoalSchema>
+
+export const CreateStandingGoalSchema = z
+  .object({
+    title: z.string().trim().min(1).max(160),
+    description: z.string().trim().max(1000).default(''),
+    domain: LifeDomainSchema.default('personal'),
+    priority: GoalPrioritySchema.default('medium'),
+    linkedSources: z.array(z.string().trim().min(1).max(80)).max(12).default([]),
+    nextCheckAt: z.string().datetime({ offset: true }).nullable().optional(),
+    contextNotes: z.string().max(2000).default(''),
+  })
+  .strict()
+export type CreateStandingGoal = z.input<typeof CreateStandingGoalSchema>
+
+export const UpdateStandingGoalSchema = z
+  .object({
+    title: z.string().trim().min(1).max(160).optional(),
+    description: z.string().trim().max(1000).optional(),
+    domain: LifeDomainSchema.optional(),
+    priority: GoalPrioritySchema.optional(),
+    status: GoalStatusSchema.optional(),
+    linkedSources: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+    nextCheckAt: z.string().datetime({ offset: true }).nullable().optional(),
+    contextNotes: z.string().max(2000).optional(),
+  })
+  .strict()
+export type UpdateStandingGoal = z.input<typeof UpdateStandingGoalSchema>
+
+export const OutboundChannelSchema = z
+  .object({
+    id: z.string().uuid(),
+    ownerId: z.string().min(1).max(128),
+    kind: OutboundChannelKindSchema,
+    label: z.string().trim().min(1).max(100),
+    targetId: z.string().trim().max(120).nullable().default(null),
+    endpointUrl: z.string().trim().max(500).nullable().default(null),
+    hasSecret: z.boolean().default(false),
+    secretHint: z.string().max(40).nullable().default(null),
+    enabled: z.boolean().default(true),
+    minSeverity: SignalSeveritySchema.default('attention'),
+    lastSentAt: z.string().datetime({ offset: true }).nullable().default(null),
+    lastError: z.string().max(300).nullable().default(null),
+    createdAt: z.string().datetime({ offset: true }),
+    updatedAt: z.string().datetime({ offset: true }),
+  })
+  .strict()
+export type OutboundChannel = z.infer<typeof OutboundChannelSchema>
+
+export const CreateOutboundChannelSchema = z
+  .object({
+    kind: OutboundChannelKindSchema,
+    label: z.string().trim().min(1).max(100),
+    targetId: z.string().trim().max(120).nullable().optional(),
+    endpointUrl: z.string().trim().max(500).nullable().optional(),
+    secret: z.string().trim().max(500).nullable().optional(),
+    enabled: z.boolean().default(true),
+    minSeverity: SignalSeveritySchema.default('attention'),
+  })
+  .strict()
+export type CreateOutboundChannel = z.input<typeof CreateOutboundChannelSchema>
+
+export const UpdateOutboundChannelSchema = z
+  .object({
+    label: z.string().trim().min(1).max(100).optional(),
+    targetId: z.string().trim().max(120).nullable().optional(),
+    endpointUrl: z.string().trim().max(500).nullable().optional(),
+    secret: z.string().trim().max(500).nullable().optional(),
+    enabled: z.boolean().optional(),
+    minSeverity: SignalSeveritySchema.optional(),
+  })
+  .strict()
+export type UpdateOutboundChannel = z.input<typeof UpdateOutboundChannelSchema>
+
+export const OsNotificationEventInputSchema = z
+  .object({
+    appName: z.string().trim().min(1).max(120),
+    groupLabel: z.string().trim().max(160).nullable().optional(),
+    title: z.string().trim().min(1).max(200),
+    bodyPreview: z.string().max(600).default(''),
+    receivedAt: z.string().datetime({ offset: true }).optional(),
+    dedupeKey: z.string().trim().min(1).max(255).optional(),
+  })
+  .strict()
+export type OsNotificationEventInput = z.input<typeof OsNotificationEventInputSchema>
+
+export const OsNotificationIngestSchema = z
+  .object({
+    notifications: z.array(OsNotificationEventInputSchema).min(1).max(50),
+  })
+  .strict()
+export type OsNotificationIngest = z.input<typeof OsNotificationIngestSchema>
+
+export const ActionSnoozeRequestSchema = z
+  .object({
+    waitUntilIso: z.string().datetime({ offset: true }).optional(),
+    minutes: z.number().int().min(5).max(10080).optional(),
+    reason: z.string().trim().max(240).optional(),
+  })
+  .strict()
+export type ActionSnoozeRequest = z.input<typeof ActionSnoozeRequestSchema>
+
 const hhmmPattern = /^([01]\d|2[0-3]):[0-5]\d$/
 
 export const QuietHoursSchema = z
@@ -148,6 +358,7 @@ export const ActionLedgerItemSchema = z
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
     canUndo: z.boolean().optional(),
+    receipt: ActionReceiptSchema.nullable().optional(),
   })
   .strict()
 export type ActionLedgerItem = z.infer<typeof ActionLedgerItemSchema>
@@ -170,6 +381,14 @@ export const BriefingItemSchema = z
     undoExpiresAt: z.string().datetime({ offset: true }).nullable(),
     forwardPayload: z.record(z.unknown()),
     createdAt: z.string().datetime({ offset: true }),
+    goalId: z.string().uuid().nullable().optional(),
+    goalTitle: z.string().trim().max(160).nullable().optional(),
+    citations: z.array(BriefingCitationSchema).max(6).default([]),
+    epistemicGaps: z.array(z.string().trim().max(240)).max(6).default([]),
+    microActions: z.array(MicroActionSchema).max(4).default([]),
+    receipt: ActionReceiptSchema.nullable().optional(),
+    connectorHint: ConnectorHintSchema.nullable().optional(),
+    snoozedUntil: z.string().datetime({ offset: true }).nullable().optional(),
   })
   .strict()
 export type BriefingItem = z.infer<typeof BriefingItemSchema>
@@ -182,6 +401,9 @@ export const BriefingPulseSchema = z
     upcomingDeadlines72h: z.number().int().nonnegative().default(0),
     connectedMcpServers: z.number().int().nonnegative().default(0),
     activeWatchers: z.number().int().nonnegative().default(0),
+    activeGoals: z.number().int().nonnegative().default(0),
+    scheduledWaits: z.number().int().nonnegative().default(0),
+    outboundChannels: z.number().int().nonnegative().default(0),
     safeUntilDate: z.string().max(40).nullable(),
     silentPreventedToday: z.number().int().nonnegative(),
     freeToSpendVnd: z.number().int().safe().nullable().optional(),
@@ -235,7 +457,17 @@ export type SilentLogEntry = z.infer<typeof SilentLogEntrySchema>
 export const ProactiveSseEventSchema = z
   .object({
     id: z.string().min(1).max(128),
-    type: z.enum(['connected', 'signal', 'briefing', 'action', 'autonomy', 'silent', 'demo']),
+    type: z.enum([
+      'connected',
+      'signal',
+      'briefing',
+      'action',
+      'autonomy',
+      'silent',
+      'demo',
+      'goal',
+      'outbound',
+    ]),
     ownerId: z.string().min(1).max(128),
     domain: LifeDomainSchema.optional(),
     signalType: z.string().max(120).optional(),
@@ -342,6 +574,13 @@ export const ACTION_CLASS_CATALOG: readonly ActionClassDefinition[] = [
     label: 'Gộp thông báo trùng vào Bản tin',
     domain: 'system',
     defaultMode: 'auto_with_undo',
+    hardLocked: false,
+  },
+  {
+    actionClass: 'goal_proactive_suggestion',
+    label: 'Đề xuất chủ động từ Mục tiêu thường trực (Standing Goal)',
+    domain: 'personal',
+    defaultMode: 'prepare',
     hardLocked: false,
   },
   {

@@ -51,7 +51,15 @@
   /* Domain Tints (harmonious mineral tones — zero pink/magenta) */
   --domain-finance: #0e6b52;
   --domain-finance-soft: #e3f1ec;
-  --domain-shopping: #b45309;
+  --domain-study: #1d4e68;
+  --domain-study-soft: #e6f0f5;
+  --domain-mcp: #9a4406;
+  --domain-mcp-soft: #fef5e7;
+  --domain-os: #5b4d7a;
+  --domain-os-soft: #f1eef7;
+  --domain-system: #475569;
+  --domain-system-soft: #eef2f6;
+  --domain-shopping: #9a4406;
   --domain-shopping-soft: #fdefde;
   --domain-personal: #335c67;
   --domain-personal-soft: #e6eff1;
@@ -184,6 +192,14 @@
 
     --domain-finance: #34d399;
     --domain-finance-soft: #102a22;
+    --domain-study: #7dd3fc;
+    --domain-study-soft: #112430;
+    --domain-mcp: #f59e0b;
+    --domain-mcp-soft: #2e200b;
+    --domain-os: #c4b5fd;
+    --domain-os-soft: #211c30;
+    --domain-system: #94a3b8;
+    --domain-system-soft: #1e2630;
     --domain-shopping: #f59e0b;
     --domain-shopping-soft: #2e200b;
     --domain-personal: #67b0c4;

@@ -4,7 +4,8 @@ import { computeExpenseSummary } from '../expenses/service.ts'
 import { evaluateAttentionGate } from './attention-gate.ts'
 import { applyL2AutoAction, createPreparedAction, getPolicy } from './autonomy.ts'
 import { synthesizeBriefing } from './briefing.ts'
-import { isUuid, mapSignalRow, notifyOwnerEvent, type DbQueryable } from './signal-bus.ts'
+import { dispatchOutboundAlerts } from './outbound-delivery.ts'
+import { isPool, isUuid, mapSignalRow, notifyOwnerEvent, type DbQueryable } from './signal-bus.ts'
 
 function formatVnd(amount: number): string {
   return `${Math.round(amount).toLocaleString('vi-VN')}đ`
@@ -581,10 +582,13 @@ export async function processSignal(
   const signal = mapSignalRow(row)
 
   const st = signal.signalType
+  const createdActions: ActionLedgerItem[] = []
   if (st === 'study.deadline_upcoming') {
-    await runStudyDeadlineRipple(db, ownerId, signal)
+    const res = await runStudyDeadlineRipple(db, ownerId, signal)
+    if (res.action) createdActions.push(res.action)
   } else if (st === 'expense.budget_threshold' || st === 'bill.due_soon') {
-    await runExpenseBudgetRipple(db, ownerId, signal)
+    const res = await runExpenseBudgetRipple(db, ownerId, signal)
+    if (res.action) createdActions.push(res.action)
   } else if (
     st === 'calendar.updated' ||
     st === 'calendar.event_updated' ||
@@ -592,11 +596,14 @@ export async function processSignal(
     st === 'appointment.weather_alert' ||
     st === 'appointment.departure_check'
   ) {
-    await runCalendarCommuteRainCascade(db, ownerId, signal)
+    const res = await runCalendarCommuteRainCascade(db, ownerId, signal)
+    createdActions.push(...res.actions)
   } else if (st === 'watcher.triggered') {
-    await runWatcherTriggeredRipple(db, ownerId, signal)
+    const res = await runWatcherTriggeredRipple(db, ownerId, signal)
+    if (res.action) createdActions.push(res.action)
   } else if (st === 'memory.preference_updated' || st === 'memory.learned') {
-    await runMemoryCascade(db, ownerId, signal)
+    const res = await runMemoryCascade(db, ownerId, signal)
+    if (res.action) createdActions.push(res.action)
   } else if (st === 'memory.disabled') {
     await purgeMemoryDerivedData(db, ownerId)
   }
@@ -614,5 +621,27 @@ export async function processSignal(
     summary: briefing.summary,
     payload: { pendingDecisions: briefing.pulse.pendingDecisions },
   })
+
+  if (isPool(db) && createdActions.length > 0 && st !== 'memory.disabled') {
+    const topAction = createdActions[0]
+    const gate = await evaluateAttentionGate(db, ownerId, {
+      signalId: signal.id,
+      signalType: `${st}.outbound`,
+      domain: signal.domain,
+      severity: signal.severity,
+      actionClass: topAction.actionClass,
+      title: topAction.title,
+      skipNotify: true,
+    }).catch(() => ({ allowed: false }))
+    if (gate.allowed) {
+      await dispatchOutboundAlerts(db, ownerId, {
+        title: topAction.title,
+        summary: topAction.summary,
+        severity: signal.severity,
+        deepLink: topAction.targetRoute ?? '/',
+      }).catch(() => {})
+    }
+  }
+
   return { processed: true, briefing }
 }

@@ -4,7 +4,6 @@ import { usePageRestore } from '../../shared/usePageRestore'
 import { CalendarWeek, type CalendarEvent } from './CalendarWeek'
 import { PersonalProfile } from './PersonalProfile'
 import { CalendarChange } from './CalendarChange'
-import { EventPreferencesSection } from './EventPreferencesSection'
 import { Icon } from '../../shared/ui/Icon'
 import {
   calendarDisconnectedKey,
@@ -37,7 +36,13 @@ type ExtendedCapabilities = CalendarCapabilities & {
   trial?: boolean
 }
 
-export function Calendar({ account }: { account?: Account | null }) {
+export function Calendar({
+  account,
+  embedded = false,
+}: {
+  account?: Account | null
+  embedded?: boolean
+}) {
   const disconnectNoteId = useId()
   const capabilities = useCalendarCapabilities() as ExtendedCapabilities | null | undefined
   const [data, setData] = useState<CalendarData>()
@@ -167,23 +172,29 @@ export function Calendar({ account }: { account?: Account | null }) {
   )
 
   return (
-    <main className="narrow calendar-page">
-      <a href="/" className="case-back">
-        ← Về Trợ lý
-      </a>
-      <header className="panel personal-hero">
-        <span className="call-avatar">
-          <Icon name="person" />
-        </span>
-        <div>
-          <h1>Cá nhân</h1>
-          <p>Thông tin cá nhân, lịch hẹn và sở thích tham gia sự kiện của bạn.</p>
-        </div>
-      </header>
+    <main className={embedded ? 'calendar-page calendar-embedded' : 'narrow calendar-page'}>
+      {!embedded && (
+        <>
+          <a href="/" className="case-back">
+            ← Về Trợ lý
+          </a>
+          <header className="panel personal-hero">
+            <span className="call-avatar">
+              <Icon name="person" />
+            </span>
+            <div>
+              <h1>Cá nhân</h1>
+              <p>Thông tin cá nhân và lịch hẹn của bạn.</p>
+            </div>
+          </header>
+        </>
+      )}
       {feedback && <p role="status">{feedback}</p>}
       {error && <p role="alert">{error}</p>}
 
-      <PersonalProfile ready={ready || Boolean(error)} accountEmail={account?.email} />
+      {!embedded && (
+        <PersonalProfile ready={ready || Boolean(error)} accountEmail={account?.email} />
+      )}
 
       {!data && !error && <p role="status">Đang tải lịch…</p>}
       {data?.status === 'reauthorize' && (
@@ -314,8 +325,6 @@ export function Calendar({ account }: { account?: Account | null }) {
           Tải lại lịch
         </button>
       )}
-
-      <EventPreferencesSection />
     </main>
   )
 }

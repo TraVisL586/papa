@@ -25,6 +25,7 @@ const DB_SUITES = new Set([
   'migrations.local.mjs',
   'notification-click.local.mjs',
   'proactive-runtime.local.mjs',
+  'proactive-v3-goals-triage.local.mjs',
   'study-expenses-watchers.local.mjs',
 ])
 

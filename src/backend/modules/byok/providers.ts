@@ -77,13 +77,17 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogEntry[] = [
     requiresKey: true,
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     suggestedModels: [
+      'nvidia/nemotron-3.5-super-vl:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
       'google/gemini-2.5-flash',
       'anthropic/claude-sonnet-4.5',
       'openai/gpt-4.1-mini',
       'deepseek/deepseek-chat-v3-0324',
     ],
-    fastModel: 'google/gemini-2.5-flash',
-    notes: 'Một key truy cập hàng trăm model từ nhiều nhà cung cấp.',
+    fastModel: 'nvidia/nemotron-3.5-lightning:free',
+    notes:
+      'Một key truy cập nhiều model; đã benchmark sẵn 2 model :free ổn định (nemotron-3.5-super-vl / lightning).',
   },
   {
     id: 'ollama',

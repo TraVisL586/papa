@@ -29,6 +29,9 @@ const v2OwnerTables = [
   'recurring_bills',
   'monthly_budgets',
   'proactive_watchers',
+  'standing_goals',
+  'outbound_channels',
+  'os_notification_events',
 ] as const
 const recipientTables = [
   'agent_conversation_summaries',
@@ -215,6 +218,7 @@ async function readAccountData(db: PoolClient, owner: string) {
   const omissions = [
     'refresh_token_ciphertext',
     'api_key_ciphertext',
+    'secret_ciphertext',
     'headers_ciphertext',
     'env_ciphertext',
     'pretix_order_secret',

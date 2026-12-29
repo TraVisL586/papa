@@ -9,6 +9,13 @@ import { executeMcpTool } from '../../mcp-hub/client.ts'
 import { rankMcpTools } from '../../mcp-hub/discovery.ts'
 import { loadOwnerCachedTools } from '../../mcp-hub/routes.ts'
 import { createPreparedAction } from '../../proactive/autonomy.ts'
+import {
+  createGoal,
+  deleteGoal,
+  evaluateGoalById,
+  listGoals,
+  updateGoal,
+} from '../../proactive/goals.ts'
 import { listUpcomingDeadlines } from '../../study/service.ts'
 import { runWatcherById } from '../../proactive/watchers.ts'
 
@@ -368,6 +375,142 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
           boss: ctx.boss ?? null,
         }).catch(() => null)
         return { ok: true, watcherId: created.id, initialRun: ran }
+      },
+    }),
+
+    goal_manage: tool({
+      description:
+        'List, create, update (pause/resume/complete/reschedule), or delete persistent standing goals that drive PAPA v3 proactive triage.',
+      inputSchema: z.object({
+        action: z.enum(['list', 'create', 'update', 'delete']),
+        goalId: z.string().uuid().optional(),
+        title: z.string().trim().min(1).max(160).optional(),
+        description: z.string().trim().max(1000).optional(),
+        domain: z
+          .enum(['finance', 'personal', 'study', 'mcp', 'os', 'memory', 'system'])
+          .optional(),
+        priority: z.enum(['low', 'medium', 'high']).optional(),
+        status: z.enum(['active', 'paused', 'completed']).optional(),
+        linkedSources: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+        nextCheckAt: z.string().datetime({ offset: true }).nullable().optional(),
+        contextNotes: z.string().max(2000).optional(),
+      }),
+      execute: async (args) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        if (args.action === 'list') {
+          const goals = await listGoals(pool, ownerId)
+          if (goals.length > 0) {
+            emitWidget({
+              id: `goals-${randomUUID().slice(0, 8)}`,
+              type: 'generic.checklist',
+              domain: 'system',
+              source: 'live',
+              sourceDetail: 'Standing Goals',
+              version: 1,
+              title: 'Mục tiêu thường trực đang theo dõi',
+              data: {
+                summary: `${goals.filter((g) => g.status === 'active').length} mục tiêu đang hoạt động`,
+                items: goals.slice(0, 8).map((g) => ({
+                  id: g.id,
+                  title: g.title,
+                  subtitle: g.lastReason ?? g.description,
+                  meta: g.lastDecision ?? g.status,
+                  badge: g.priority === 'high' ? 'Cao' : undefined,
+                  checked: g.status === 'completed',
+                  urgency: g.priority === 'high' ? 'attention' : 'calm',
+                })),
+              },
+              hitlActions: [],
+            })
+          }
+          return { ok: true, count: goals.length, goals }
+        }
+        if (args.action === 'create') {
+          if (!args.title) return { ok: false, error: 'title is required for create' }
+          const goal = await createGoal(pool, ownerId, {
+            title: args.title,
+            description: args.description ?? '',
+            domain: args.domain ?? 'personal',
+            priority: args.priority ?? 'medium',
+            linkedSources: args.linkedSources ?? [],
+            nextCheckAt: args.nextCheckAt ?? null,
+            contextNotes: args.contextNotes ?? '',
+          })
+          return { ok: true, goal }
+        }
+        if (!args.goalId) return { ok: false, error: 'goalId is required' }
+        if (args.action === 'update') {
+          const updated = await updateGoal(pool, ownerId, args.goalId, {
+            ...(args.title !== undefined ? { title: args.title } : {}),
+            ...(args.description !== undefined ? { description: args.description } : {}),
+            ...(args.domain !== undefined ? { domain: args.domain } : {}),
+            ...(args.priority !== undefined ? { priority: args.priority } : {}),
+            ...(args.status !== undefined ? { status: args.status } : {}),
+            ...(args.linkedSources !== undefined ? { linkedSources: args.linkedSources } : {}),
+            ...(args.nextCheckAt !== undefined ? { nextCheckAt: args.nextCheckAt } : {}),
+            ...(args.contextNotes !== undefined ? { contextNotes: args.contextNotes } : {}),
+          })
+          if (!updated) return { ok: false, error: 'Goal not found' }
+          return { ok: true, goal: updated }
+        }
+        const deleted = await deleteGoal(pool, ownerId, args.goalId)
+        return { ok: deleted, deleted }
+      },
+    }),
+
+    triage_run_now: tool({
+      description:
+        'Run the PAPA v3 cross-source evidence synthesizer and worth_acting_on() triage judge immediately for one goal or all active standing goals.',
+      inputSchema: z.object({
+        goalId: z.string().uuid().optional(),
+        force: z.boolean().default(true),
+      }),
+      execute: async ({ goalId, force }) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        if (goalId) {
+          const outcome = await evaluateGoalById(pool, ownerId, goalId, {
+            force,
+            boss: ctx.boss ?? null,
+          })
+          if (!outcome) return { ok: false, error: 'Goal not found' }
+          return {
+            ok: true,
+            evaluated: 1,
+            results: [
+              {
+                goalId: outcome.goal.id,
+                title: outcome.goal.title,
+                decision: outcome.decision.decision,
+                reason: outcome.decision.reason,
+                actionId: outcome.action?.id ?? null,
+                waitUntilIso: outcome.decision.waitUntilIso ?? null,
+                skippedStage0: outcome.skippedStage0,
+              },
+            ],
+          }
+        }
+        const goals = (await listGoals(pool, ownerId))
+          .filter((g) => g.status === 'active')
+          .slice(0, 5)
+        const results = []
+        for (const g of goals) {
+          const outcome = await evaluateGoalById(pool, ownerId, g.id, {
+            force,
+            boss: ctx.boss ?? null,
+          })
+          if (outcome) {
+            results.push({
+              goalId: outcome.goal.id,
+              title: outcome.goal.title,
+              decision: outcome.decision.decision,
+              reason: outcome.decision.reason,
+              actionId: outcome.action?.id ?? null,
+              waitUntilIso: outcome.decision.waitUntilIso ?? null,
+              skippedStage0: outcome.skippedStage0,
+            })
+          }
+        }
+        return { ok: true, evaluated: results.length, results }
       },
     }),
 

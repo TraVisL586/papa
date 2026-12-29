@@ -18,6 +18,7 @@ import {
   emitLifeSignal,
   evaluateAttentionGate,
   purgeMemoryDerivedData,
+  registerGoalsModule,
   registerProactiveModule,
   registerWatchersModule,
   type EmitLifeSignalInput,
@@ -100,6 +101,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   registerStudyModule(app, { pool, boss, resolveOwnerId: guest, workerEnabled })
   registerExpensesModule(app, { pool, boss, resolveOwnerId: guest })
   registerWatchersModule(app, { pool, boss, resolveOwnerId: guest, workerEnabled })
+  registerGoalsModule(app, { pool, boss, resolveOwnerId: guest, workerEnabled })
 
   registerProactiveModule(app, {
     pool,

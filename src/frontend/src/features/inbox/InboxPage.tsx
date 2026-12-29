@@ -115,7 +115,7 @@ export function InboxPage() {
           <div>
             <h2>Hoạt động nền</h2>
             <p>
-              Xem tiến trình PAPA tự kiểm tra lịch hẹn, hàng Abby, dòng tiền và sở thích đã học.
+              Xem tiến trình PAPA theo dõi mục tiêu dài hạn, lịch học .ics, chi tiêu và watchers.
             </p>
           </div>
         </div>
@@ -189,8 +189,8 @@ export function InboxPage() {
               Xem tất cả tin
             </button>
           ) : (
-            <a className="secondary-link" href="/tai-chinh">
-              Xem ví của bạn
+            <a className="secondary-link" href="/">
+              Về Trang chủ
             </a>
           )}
         </section>

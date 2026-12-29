@@ -20,6 +20,17 @@ type StudyDeadline = {
   sourceLabel: string
 }
 
+function deadlineUrgency(dueAt: string): { label: string; cls: string } {
+  const hours = (Date.parse(dueAt) - Date.now()) / 3_600_000
+  if (Number.isNaN(hours)) return { label: 'Chưa rõ hạn', cls: 'papa-pill' }
+  if (hours < 0) return { label: 'Quá hạn', cls: 'papa-pill papa-pill-danger' }
+  if (hours <= 24)
+    return { label: `Còn ${Math.max(1, Math.round(hours))}h`, cls: 'papa-pill papa-pill-danger' }
+  if (hours <= 72)
+    return { label: `Còn ${Math.round(hours / 24)} ngày`, cls: 'papa-pill papa-pill-warn' }
+  return { label: `Còn ${Math.round(hours / 24)} ngày`, cls: 'papa-pill papa-pill-primary' }
+}
+
 export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
   const [feeds, setFeeds] = useState<StudyFeed[]>([])
   const [deadlines, setDeadlines] = useState<StudyDeadline[]>([])
@@ -121,85 +132,118 @@ export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
     }
   }
 
+  const upcomingCount = deadlines.filter((d) => d.status === 'upcoming').length
+  const urgent72h = deadlines.filter((d) => {
+    const h = (Date.parse(d.dueAt) - Date.now()) / 3_600_000
+    return d.status === 'upcoming' && h > 0 && h <= 72
+  }).length
+  const totalEvents = feeds.reduce((sum, f) => sum + f.eventCount, 0)
+
   const content = (
-    <div style={{ display: 'grid', gap: '16px' }}>
-      <section className="panel" style={{ display: 'grid', gap: '12px' }}>
-        <header style={{ display: 'grid', gap: '4px' }}>
-          <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.25rem' }}>
-            Đồng bộ lịch học (.ics) · Courses UIT / Moodle
-          </h2>
-          <p style={{ margin: 0, color: 'var(--muted)', fontSize: '0.86rem' }}>
-            Vào Moodle / Courses UIT → Lịch (Calendar) → Export calendar → Copy link{' '}
-            <code>.ics</code> (không cần token admin). PAPA tự quét deadline 48h &amp; đối chiếu
-            lịch trống.
-          </p>
+    <div className="papa-canvas">
+      <section className="papa-card">
+        <header className="papa-card-head">
+          <div>
+            <h2 className="papa-card-title">Lịch học (.ics) · Courses UIT / Moodle</h2>
+            <p className="papa-card-desc">
+              Vào Moodle → Calendar → Export calendar → Copy link{' '}
+              <code className="papa-code">.ics</code> (không cần token admin). PAPA quét deadline
+              72h &amp; đối chiếu khung giờ trống.
+            </p>
+          </div>
+          <span className="papa-pill papa-domain-pill" data-domain="study">
+            Read-only .ics
+          </span>
         </header>
 
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div className="papa-kpi-grid">
+          <div className="papa-kpi-tile">
+            <span className="papa-kpi-label">Deadline sắp tới</span>
+            <strong className="papa-kpi-value">{upcomingCount}</strong>
+          </div>
+          <div className="papa-kpi-tile">
+            <span className="papa-kpi-label">Trong 72 giờ tới</span>
+            <strong className="papa-kpi-value" data-tone={urgent72h > 0 ? 'warn' : 'primary'}>
+              {urgent72h}
+            </strong>
+          </div>
+          <div className="papa-kpi-tile">
+            <span className="papa-kpi-label">Sự kiện đã đồng bộ</span>
+            <strong className="papa-kpi-value">{totalEvents}</strong>
+          </div>
+        </div>
+
+        <div className="papa-subtabs" role="tablist" aria-label="Cách nhập lịch học">
           <button
             type="button"
-            className={inputMode === 'url' ? undefined : 'secondary'}
+            role="tab"
+            aria-selected={inputMode === 'url'}
+            className="papa-subtab"
             onClick={() => setInputMode('url')}
           >
             URL lịch .ics
           </button>
           <button
             type="button"
-            className={inputMode === 'paste' ? undefined : 'secondary'}
+            role="tab"
+            aria-selected={inputMode === 'paste'}
+            className="papa-subtab"
             onClick={() => setInputMode('paste')}
           >
             Dán nội dung .ics
           </button>
         </div>
 
-        <form onSubmit={(e) => void addFeed(e)} style={{ display: 'grid', gap: '10px' }}>
-          <label style={{ display: 'grid', gap: '4px', fontSize: '0.86rem' }}>
-            <span>Tên lịch học</span>
-            <input
-              type="text"
-              required
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder="Ví dụ: Courses UIT HK1"
-            />
-          </label>
-
-          {inputMode === 'url' ? (
-            <label style={{ display: 'grid', gap: '4px', fontSize: '0.86rem' }}>
-              <span>HTTPS URL (.ics)</span>
+        <form className="papa-form" onSubmit={(e) => void addFeed(e)}>
+          <div className={inputMode === 'url' ? 'papa-form-grid' : 'papa-form'}>
+            <label className="papa-field">
+              <span>Tên lịch học</span>
               <input
-                type="url"
+                type="text"
                 required
-                value={feedUrl}
-                onChange={(e) => setFeedUrl(e.target.value)}
-                placeholder="https://courses.uit.edu.vn/calendar/export_execute.php?..."
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="Ví dụ: Courses UIT HK1"
               />
             </label>
-          ) : (
-            <label style={{ display: 'grid', gap: '4px', fontSize: '0.86rem' }}>
-              <span>Nội dung VCALENDAR (.ics)</span>
-              <textarea
-                rows={4}
-                required
-                value={rawIcs}
-                onChange={(e) => setRawIcs(e.target.value)}
-                placeholder="BEGIN:VCALENDAR&#10;..."
-              />
-            </label>
-          )}
+
+            {inputMode === 'url' ? (
+              <label className="papa-field">
+                <span>HTTPS URL (.ics)</span>
+                <input
+                  type="url"
+                  required
+                  value={feedUrl}
+                  onChange={(e) => setFeedUrl(e.target.value)}
+                  placeholder="https://courses.uit.edu.vn/calendar/export_execute.php?..."
+                />
+              </label>
+            ) : (
+              <label className="papa-field">
+                <span>Nội dung VCALENDAR (.ics)</span>
+                <textarea
+                  rows={4}
+                  required
+                  value={rawIcs}
+                  onChange={(e) => setRawIcs(e.target.value)}
+                  placeholder="BEGIN:VCALENDAR&#10;..."
+                />
+              </label>
+            )}
+          </div>
 
           {error && (
-            <p role="alert" style={{ margin: 0, color: 'var(--danger, #b42318)' }}>
+            <p role="alert" className="papa-alert papa-alert-danger">
               {error}
             </p>
           )}
           {notice && (
-            <p role="status" style={{ margin: 0, color: 'var(--primary)' }}>
+            <p role="status" className="papa-alert papa-alert-success">
               {notice}
             </p>
           )}
 
-          <div>
+          <div className="papa-row-actions">
             <button type="submit" disabled={busy}>
               {busy ? 'Đang đồng bộ…' : 'Thêm & Đồng bộ ngay'}
             </button>
@@ -207,67 +251,42 @@ export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
         </form>
       </section>
 
-      <section className="panel" style={{ display: 'grid', gap: '10px' }}>
-        <h3 style={{ margin: 0, fontSize: '1.02rem' }}>Deadline sắp tới ({deadlines.length})</h3>
+      <section className="papa-card">
+        <header className="papa-card-head">
+          <h3 className="papa-section-title">Deadline sắp tới ({deadlines.length})</h3>
+        </header>
         {deadlines.length === 0 ? (
-          <p className="empty" style={{ margin: 0 }}>
+          <p className="papa-empty">
             Chưa có deadline nào. Hãy thêm link .ics từ Courses UIT hoặc nạp Demo scenario.
           </p>
         ) : (
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '8px' }}>
+          <ul className="papa-list">
             {deadlines.map((d) => {
-              const hoursLeft = (Date.parse(d.dueAt) - Date.now()) / 3_600_000
-              const urgent = hoursLeft > 0 && hoursLeft <= 12
+              const urgency = deadlineUrgency(d.dueAt)
               return (
-                <li
-                  key={d.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: '12px',
-                    padding: '10px 12px',
-                    border: '1px solid var(--border)',
-                    borderRadius: '10px',
-                  }}
-                >
-                  <div style={{ display: 'grid', gap: '2px', minWidth: 0 }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: '8px',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          padding: '2px 7px',
-                          borderRadius: '999px',
-                          border: '1px solid var(--border)',
-                          color: urgent ? 'var(--danger, #b42318)' : 'var(--primary)',
-                        }}
-                      >
+                <li key={d.id} className="papa-row">
+                  <div className="papa-row-main">
+                    <div className="papa-row-title">
+                      <span className="papa-pill papa-domain-pill" data-domain="study">
                         {d.courseName}
                       </span>
-                      <strong style={{ fontSize: '0.92rem' }}>{d.title}</strong>
+                      <strong>{d.title}</strong>
+                      <span className={`${urgency.cls} papa-pill-mono`}>{urgency.label}</span>
                     </div>
-                    <small style={{ color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' }}>
+                    <span className="papa-row-sub papa-pill-mono">
                       Hạn:{' '}
                       {new Date(d.dueAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}{' '}
                       · {d.sourceLabel}
-                    </small>
+                    </span>
                   </div>
-                  <div style={{ display: 'flex', gap: '6px' }}>
+                  <div className="papa-row-actions">
                     <button
                       type="button"
                       className="secondary"
                       disabled={busy}
                       onClick={() => void markDeadline(d.id, 'completed')}
                     >
-                      Xong
+                      Đánh dấu xong
                     </button>
                   </div>
                 </li>
@@ -278,31 +297,20 @@ export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
       </section>
 
       {feeds.length > 0 && (
-        <section className="panel" style={{ display: 'grid', gap: '8px' }}>
-          <h3 style={{ margin: 0, fontSize: '0.96rem' }}>Nguồn .ics đã nối ({feeds.length})</h3>
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '8px' }}>
+        <section className="papa-card">
+          <h3 className="papa-section-title">Nguồn .ics đã nối ({feeds.length})</h3>
+          <ul className="papa-list">
             {feeds.map((f) => (
-              <li
-                key={f.id}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '10px',
-                  padding: '8px 10px',
-                  border: '1px solid var(--border)',
-                  borderRadius: '8px',
-                }}
-              >
-                <div style={{ display: 'grid', gap: '2px', minWidth: 0 }}>
-                  <strong>{f.label}</strong>
-                  <small style={{ color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' }}>
+              <li key={f.id} className="papa-row">
+                <div className="papa-row-main">
+                  <strong className="papa-row-title">{f.label}</strong>
+                  <span className="papa-row-sub papa-pill-mono">
                     {f.eventCount} sự kiện ·{' '}
                     {f.sourceKind === 'url' ? 'URL tự đồng bộ' : 'File dán'}
                     {f.lastError ? ` · Lỗi: ${f.lastError}` : ''}
-                  </small>
+                  </span>
                 </div>
-                <div style={{ display: 'flex', gap: '6px' }}>
+                <div className="papa-row-actions">
                   {f.sourceKind === 'url' && (
                     <button
                       type="button"
@@ -330,5 +338,5 @@ export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
     </div>
   )
 
-  return standalone ? <main className="narrow">{content}</main> : content
+  return standalone ? <main className="narrow papa-canvas-standalone">{content}</main> : content
 }

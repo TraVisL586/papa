@@ -1,0 +1,583 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import pg from 'pg'
+import { runMigrations } from '../migrations/migrate.mjs'
+import { buildApp } from '../dist/backend/app.js'
+import { L3_HARD_LOCKED_ACTIONS } from '../dist/shared/proactive.js'
+import { unsealOwnerSecret } from '../dist/backend/modules/byok/crypto.js'
+import {
+  createPreparedAction,
+  undoAction,
+  updatePolicy,
+} from '../dist/backend/modules/proactive/autonomy.js'
+import { ingestOsNotifications } from '../dist/backend/modules/proactive/os-notifications.js'
+import { formatOutboundMessage } from '../dist/backend/modules/proactive/outbound-delivery.js'
+import { buildEvidenceDigest } from '../dist/backend/modules/proactive/synthesizer.js'
+
+const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5436/papa'
+
+function cookieFrom(response) {
+  return []
+    .concat(response.headers['set-cookie'] ?? [])
+    .map((value) => String(value).split(';')[0])
+    .find(Boolean)
+}
+
+function buildIcs(uid, summary, course, dueDate) {
+  const stamp = dueDate.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//PAPA v3 Test//EN',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    `SUMMARY:${summary}`,
+    `CATEGORIES:${course}`,
+    'DESCRIPTION:Submit report and demo evidence',
+    `DTSTART:${stamp}`,
+    `DTEND:${stamp}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n')
+}
+
+async function cleanupOwner(pool, ownerId, isUuidOwner = false) {
+  if (!ownerId) return
+  if (isUuidOwner) {
+    await pool.query('DELETE FROM appointment_cases WHERE recipient = $1::uuid', [ownerId])
+  }
+  for (const tbl of [
+    'os_notification_events',
+    'outbound_channels',
+    'standing_goals',
+    'proactive_attention_log',
+    'proactive_briefings',
+    'proactive_action_ledger',
+    'autonomy_policies',
+    'life_signals',
+    'study_deadlines',
+    'study_ics_feeds',
+  ]) {
+    await pool.query(`DELETE FROM ${tbl} WHERE owner_id = $1`, [ownerId])
+  }
+}
+
+test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, outbound encryption/SSRF, and L3 locks', async (t) => {
+  process.env.PAPA_WORKER = '0'
+  process.env.PAPA_AI = '0'
+  await runMigrations({ connectionString: databaseUrl, logger() {} })
+  const pool = new pg.Pool({ connectionString: databaseUrl })
+  const app = buildApp({ pool })
+
+  const trackedOwners = new Set()
+  const uuidSynthOwner = randomUUID()
+  trackedOwners.add(uuidSynthOwner)
+
+  t.after(async () => {
+    await app.close()
+    for (const owner of trackedOwners) {
+      await cleanupOwner(pool, owner, owner === uuidSynthOwner)
+    }
+    await pool.end()
+  })
+
+  // 1. Standing Goals CRUD + owner isolation
+  const createGoalA = await app.inject({
+    method: 'POST',
+    url: '/api/goals',
+    payload: {
+      title: 'Theo dõi đồ án CS329',
+      description: 'Nhắc sớm trước deadline 48h để kịp chạy kiểm thử.',
+      domain: 'study',
+      priority: 'high',
+      linkedSources: ['study_ics'],
+    },
+  })
+  assert.equal(createGoalA.statusCode, 201, createGoalA.body)
+  const cookieA = cookieFrom(createGoalA)
+  const goalA = createGoalA.json().goal
+  trackedOwners.add(goalA.ownerId)
+  assert.equal(goalA.status, 'active')
+  assert.equal(goalA.priority, 'high')
+
+  const createGoalB = await app.inject({
+    method: 'POST',
+    url: '/api/goals',
+    payload: {
+      title: 'Mục tiêu riêng của B',
+      domain: 'personal',
+      priority: 'low',
+      linkedSources: ['expenses'],
+    },
+  })
+  assert.equal(createGoalB.statusCode, 201, createGoalB.body)
+  const cookieB = cookieFrom(createGoalB)
+  const goalB = createGoalB.json().goal
+  trackedOwners.add(goalB.ownerId)
+  assert.notEqual(goalA.ownerId, goalB.ownerId)
+
+  const listA = await app.inject({
+    method: 'GET',
+    url: '/api/goals',
+    headers: { cookie: cookieA },
+  })
+  assert.equal(listA.statusCode, 200)
+  assert.equal(listA.json().goals.length, 1)
+  assert.equal(listA.json().goals[0].id, goalA.id)
+
+  // Owner B cannot patch, evaluate, or delete Owner A's goal
+  assert.equal(
+    (
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/goals/${goalA.id}`,
+        headers: { cookie: cookieB },
+        payload: { title: 'Hijack attempt' },
+      })
+    ).statusCode,
+    404,
+  )
+  assert.equal(
+    (
+      await app.inject({
+        method: 'POST',
+        url: `/api/goals/${goalA.id}/evaluate`,
+        headers: { cookie: cookieB },
+        payload: { force: true, skipLlm: true },
+      })
+    ).statusCode,
+    404,
+  )
+  assert.equal(
+    (
+      await app.inject({
+        method: 'DELETE',
+        url: `/api/goals/${goalA.id}`,
+        headers: { cookie: cookieB },
+      })
+    ).statusCode,
+    404,
+  )
+
+  const patchA = await app.inject({
+    method: 'PATCH',
+    url: `/api/goals/${goalA.id}`,
+    headers: { cookie: cookieA },
+    payload: { contextNotes: 'Ưu tiên bài lab cuối kỳ.' },
+  })
+  assert.equal(patchA.statusCode, 200)
+  assert.equal(patchA.json().goal.contextNotes, 'Ưu tiên bài lab cuối kỳ.')
+
+  // 2. Evaluate decisions: silent -> wait_until -> act + Stage 0 hash skip
+  const evalSilent = await app.inject({
+    method: 'POST',
+    url: `/api/goals/${goalA.id}/evaluate`,
+    headers: { cookie: cookieA },
+    payload: { force: true, skipLlm: true },
+  })
+  assert.equal(evalSilent.statusCode, 200, evalSilent.body)
+  assert.equal(evalSilent.json().decision.decision, 'silent')
+  assert.equal(evalSilent.json().action, null)
+
+  // Stage 0 skips duplicate hash when evidence is unchanged
+  const evalStage0 = await app.inject({
+    method: 'POST',
+    url: `/api/goals/${goalA.id}/evaluate`,
+    headers: { cookie: cookieA },
+    payload: { skipLlm: true },
+  })
+  assert.equal(evalStage0.statusCode, 200)
+  assert.equal(evalStage0.json().skippedStage0, true)
+  assert.equal(evalStage0.json().decision.decision, 'silent')
+
+  // Future Study .ics deadline (96h out) -> wait_until self-scheduling moves nextCheckAt forward
+  const dueFar = new Date(Date.now() + 96 * 3_600_000)
+  const feedFar = await app.inject({
+    method: 'POST',
+    url: '/api/study/feeds',
+    headers: { cookie: cookieA },
+    payload: {
+      label: 'UIT Far Feed',
+      rawIcs: buildIcs('uit-v3-far@test', 'Peer Eval Checkpoint', 'SE373', dueFar),
+    },
+  })
+  assert.equal(feedFar.statusCode, 201, feedFar.body)
+
+  const beforeWaitMs = Date.now()
+  const evalWait = await app.inject({
+    method: 'POST',
+    url: `/api/goals/${goalA.id}/evaluate`,
+    headers: { cookie: cookieA },
+    payload: { force: true, skipLlm: true },
+  })
+  assert.equal(evalWait.statusCode, 200, evalWait.body)
+  const waitBody = evalWait.json()
+  assert.equal(waitBody.decision.decision, 'wait_until')
+  assert.ok(waitBody.decision.waitUntilIso, 'wait_until must include waitUntilIso')
+  const nextCheckMs = Date.parse(waitBody.goal.nextCheckAt)
+  assert.ok(
+    nextCheckMs > beforeWaitMs + 24 * 3_600_000,
+    'nextCheckAt should move forward near the future deadline window',
+  )
+  assert.ok(waitBody.briefing.pulse.activeGoals >= 1)
+  assert.ok(waitBody.briefing.pulse.scheduledWaits >= 1)
+
+  // Urgent Study .ics deadline (18h out) -> act creates prepared action with citations & epistemicGaps
+  const dueSoon = new Date(Date.now() + 18 * 3_600_000)
+  const feedSoon = await app.inject({
+    method: 'POST',
+    url: '/api/study/feeds',
+    headers: { cookie: cookieA },
+    payload: {
+      label: 'UIT Soon Feed',
+      rawIcs: buildIcs('uit-v3-soon@test', 'Capstone Final Report', 'CS329', dueSoon),
+    },
+  })
+  assert.equal(feedSoon.statusCode, 201, feedSoon.body)
+
+  const evalAct = await app.inject({
+    method: 'POST',
+    url: `/api/goals/${goalA.id}/evaluate`,
+    headers: { cookie: cookieA },
+    payload: { force: true, skipLlm: true },
+  })
+  assert.equal(evalAct.statusCode, 200, evalAct.body)
+  const actBody = evalAct.json()
+  assert.equal(actBody.decision.decision, 'act')
+  assert.ok(actBody.action?.id, 'act decision should create a prepared action')
+  assert.ok(actBody.decision.citations.length >= 1, 'act decision should include citations')
+  assert.ok(
+    actBody.decision.epistemicGaps.length >= 1,
+    'fallback rule judge should honestly report epistemicGaps',
+  )
+  assert.ok(actBody.decision.microActions.length >= 2)
+
+  // 3. POST /api/actions/:id/snooze moves prepared action and linked goal forward
+  const badSnooze = await app.inject({
+    method: 'POST',
+    url: `/api/actions/${actBody.action.id}/snooze`,
+    headers: { cookie: cookieA },
+    payload: { waitUntilIso: new Date(Date.now() - 60_000).toISOString() },
+  })
+  assert.equal(badSnooze.statusCode, 400)
+  assert.equal(badSnooze.json().code, 'invalid-snooze-time')
+
+  const snoozeRes = await app.inject({
+    method: 'POST',
+    url: `/api/actions/${actBody.action.id}/snooze`,
+    headers: { cookie: cookieA },
+    payload: { minutes: 180, reason: 'Xem lại sau cuộc họp nhóm' },
+  })
+  assert.equal(snoozeRes.statusCode, 200, snoozeRes.body)
+  const snoozed = snoozeRes.json()
+  assert.equal(snoozed.action.forwardPayload.snoozedUntil, snoozed.waitUntilIso)
+  const {
+    rows: [goalAfterSnooze],
+  } = await pool.query(
+    'SELECT last_decision, next_check_at FROM standing_goals WHERE id = $1::uuid',
+    [goalA.id],
+  )
+  assert.equal(goalAfterSnooze.last_decision, 'wait_until')
+  assert.equal(goalAfterSnooze.next_check_at.toISOString(), snoozed.waitUntilIso)
+
+  // Delete Owner B goal cleanly
+  const delGoalB = await app.inject({
+    method: 'DELETE',
+    url: `/api/goals/${goalB.id}`,
+    headers: { cookie: cookieB },
+  })
+  assert.equal(delGoalB.statusCode, 200)
+  assert.equal(delGoalB.json().ok, true)
+
+  // 4. OS Notification ingest with OTP & secret redaction + dedupe
+  const fixedReceivedAt = new Date().toISOString()
+  const rawOtpSix = '987654'
+  const rawOtpFour = '4829'
+  const rawApiToken = ['sk', 'papa', 'leak', '1234567890'].join('-')
+  const ingestRes = await app.inject({
+    method: 'POST',
+    url: '/api/proactive/os-notifications/ingest',
+    headers: { cookie: cookieA },
+    payload: {
+      notifications: [
+        {
+          appName: 'Zalo',
+          groupLabel: 'Nhóm Capstone',
+          title: `Mã xác nhận: ${rawOtpSix}`,
+          bodyPreview: `Đừng gửi code ${rawOtpFour} hoặc token ${rawApiToken}`,
+          receivedAt: fixedReceivedAt,
+        },
+      ],
+    },
+  })
+  assert.equal(ingestRes.statusCode, 200, ingestRes.body)
+  const ingestBody = ingestRes.json()
+  assert.equal(ingestBody.inserted, 1)
+  assert.equal(ingestBody.duplicates, 0)
+  assert.ok(
+    ingestBody.redactedCount >= 3,
+    `expected >=3 redactions, got ${ingestBody.redactedCount}`,
+  )
+  assert.ok(ingestBody.signalId, 'ingest should emit transactional os.notification_received signal')
+
+  const {
+    rows: [storedNotif],
+  } = await pool.query(
+    'SELECT title, body_preview FROM os_notification_events WHERE owner_id = $1 LIMIT 1',
+    [goalA.ownerId],
+  )
+  assert.ok(storedNotif.title.includes('[REDACTED_OTP]'))
+  assert.ok(storedNotif.body_preview.includes('[REDACTED_OTP]'))
+  assert.ok(storedNotif.body_preview.includes('[REDACTED_SECRET]'))
+  assert.ok(!storedNotif.title.includes(rawOtpSix))
+  assert.ok(!storedNotif.body_preview.includes(rawOtpFour))
+  assert.ok(!storedNotif.body_preview.includes(rawApiToken))
+
+  // Replay exact payload -> deduplicated cleanly
+  const replayRes = await app.inject({
+    method: 'POST',
+    url: '/api/proactive/os-notifications/ingest',
+    headers: { cookie: cookieA },
+    payload: {
+      notifications: [
+        {
+          appName: 'Zalo',
+          groupLabel: 'Nhóm Capstone',
+          title: `Mã xác nhận: ${rawOtpSix}`,
+          bodyPreview: `Đừng gửi code ${rawOtpFour} hoặc token ${rawApiToken}`,
+          receivedAt: fixedReceivedAt,
+        },
+      ],
+    },
+  })
+  assert.equal(replayRes.statusCode, 200)
+  assert.equal(replayRes.json().inserted, 0)
+  assert.equal(replayRes.json().duplicates, 1)
+
+  // 5. Cross-source evidence synthesis (Calendar + Study .ics + OS Notifications)
+  const apptId = randomUUID()
+  const apptStart = new Date(Date.now() + 3 * 3_600_000).toISOString()
+  const apptEnd = new Date(Date.now() + 4 * 3_600_000).toISOString()
+  await pool.query(
+    `INSERT INTO appointment_cases (id, recipient, source, event_ref, event, version)
+     VALUES ($1::uuid, $2::uuid, 'sample', $3, $4::jsonb, 1)`,
+    [
+      apptId,
+      uuidSynthOwner,
+      `synth:${apptId}`,
+      JSON.stringify({
+        id: apptId,
+        title: 'Họp demo đồ án với GVHD',
+        status: 'in-person',
+        location: 'Phòng E4.2 UIT',
+        startAt: apptStart,
+        endAt: apptEnd,
+      }),
+    ],
+  )
+  const feedId = randomUUID()
+  await pool.query(
+    `INSERT INTO study_ics_feeds (id, owner_id, label, source_kind)
+     VALUES ($1::uuid, $2, 'Synth Study', 'uploaded_ics')`,
+    [feedId, uuidSynthOwner],
+  )
+  await pool.query(
+    `INSERT INTO study_deadlines (owner_id, feed_id, external_uid, course_name, title, due_at, status, source_label)
+     VALUES ($1, $2::uuid, 'synth-uid-1', 'CS329', 'Nộp báo cáo cuối kỳ', $3::timestamptz, 'upcoming', 'Synth Study')`,
+    [uuidSynthOwner, feedId, new Date(Date.now() + 20 * 3_600_000).toISOString()],
+  )
+  await ingestOsNotifications(pool, uuidSynthOwner, {
+    notifications: [
+      {
+        appName: 'Messenger',
+        groupLabel: 'Team UI',
+        title: 'Nhắc mang cáp HDMI',
+        bodyPreview: 'Gặp tại E4.2 lúc chiều nay, mã phòng 123456',
+      },
+    ],
+  })
+
+  const digest1 = await buildEvidenceDigest(pool, uuidSynthOwner)
+  const digest2 = await buildEvidenceDigest(pool, uuidSynthOwner)
+  assert.equal(
+    digest1.evidenceHash,
+    digest2.evidenceHash,
+    'canonical evidenceHash must be deterministic',
+  )
+  assert.equal(digest1.counts.calendarEvents, 1)
+  assert.equal(digest1.counts.studyDeadlines, 1)
+  assert.equal(digest1.counts.osNotifications, 1)
+  assert.ok(digest1.textDigest.includes('Họp demo đồ án với GVHD'))
+  assert.ok(digest1.textDigest.includes('Nộp báo cáo cuối kỳ'))
+  assert.ok(digest1.textDigest.includes('Nhắc mang cáp HDMI'))
+  assert.ok(digest1.textDigest.includes('[REDACTED_OTP]'))
+  assert.ok(!digest1.textDigest.includes('123456'))
+  const citationSources = new Set(digest1.citationsAvailable.map((c) => c.source))
+  assert.ok(citationSources.has('calendar'))
+  assert.ok(citationSources.has('study_ics'))
+  assert.ok(citationSources.has('os_notifications'))
+
+  // 6. outbound_channels CRUD + AES-256-GCM encryption + zero-secret GET + SSRF rejection
+  const webhookSecret = ['whsec', 'papa', 'v3', '99887766'].join('-')
+  const badUrls = [
+    'http://hooks.example.com/papa',
+    'https://127.0.0.1/hook',
+    'https://10.0.0.5/hook',
+    'https://169.254.169.254/latest/meta-data',
+    'https://[::ffff:169.254.169.254]/hook',
+    'https://[fd00::1]/hook',
+    'https://100.64.0.1/hook',
+  ]
+  for (const endpointUrl of badUrls) {
+    const rejected = await app.inject({
+      method: 'POST',
+      url: '/api/outbound/channels',
+      headers: { cookie: cookieA },
+      payload: {
+        kind: 'webhook',
+        label: 'SSRF Probe',
+        endpointUrl,
+        secret: webhookSecret,
+      },
+    })
+    assert.equal(rejected.statusCode, 400, `expected SSRF rejection for ${endpointUrl}`)
+  }
+
+  const createCh = await app.inject({
+    method: 'POST',
+    url: '/api/outbound/channels',
+    headers: { cookie: cookieA },
+    payload: {
+      kind: 'webhook',
+      label: 'Personal Alert Webhook',
+      endpointUrl: 'https://hooks.example.com/papa-v3',
+      secret: webhookSecret,
+      minSeverity: 'attention',
+    },
+  })
+  assert.equal(createCh.statusCode, 201, createCh.body)
+  assert.ok(!createCh.body.includes(webhookSecret), 'POST must never echo raw webhook secret')
+  assert.ok(!createCh.body.includes('secret_ciphertext'))
+  const ch = createCh.json().channel
+  assert.equal(ch.hasSecret, true)
+  assert.equal(ch.secretHint, '••••7766')
+
+  // Verify encrypted ciphertext & cross-owner AAD protection in DB
+  const {
+    rows: [chRow],
+  } = await pool.query('SELECT secret_ciphertext FROM outbound_channels WHERE id = $1::uuid', [
+    ch.id,
+  ])
+  assert.ok(chRow.secret_ciphertext && !chRow.secret_ciphertext.includes(webhookSecret))
+  assert.equal(
+    unsealOwnerSecret(goalA.ownerId, `outbound:${ch.id}`, chRow.secret_ciphertext),
+    webhookSecret,
+  )
+  assert.throws(
+    () => unsealOwnerSecret(goalB.ownerId, `outbound:${ch.id}`, chRow.secret_ciphertext),
+    'cross-owner AAD decryption must fail',
+  )
+
+  const listCh = await app.inject({
+    method: 'GET',
+    url: '/api/outbound/channels',
+    headers: { cookie: cookieA },
+  })
+  assert.equal(listCh.statusCode, 200)
+  assert.equal(listCh.json().channels.length, 1)
+  assert.ok(!listCh.body.includes(webhookSecret), 'GET must never expose raw secret')
+  assert.ok(!listCh.body.includes('secret_ciphertext'), 'GET must omit ciphertext')
+
+  // Owner B isolation on outbound channels
+  assert.equal(
+    (
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/outbound/channels/${ch.id}`,
+        headers: { cookie: cookieB },
+        payload: { label: 'Steal' },
+      })
+    ).statusCode,
+    404,
+  )
+  assert.equal(
+    (
+      await app.inject({
+        method: 'DELETE',
+        url: `/api/outbound/channels/${ch.id}`,
+        headers: { cookie: cookieB },
+      })
+    ).statusCode,
+    404,
+  )
+
+  const patchCh = await app.inject({
+    method: 'PATCH',
+    url: `/api/outbound/channels/${ch.id}`,
+    headers: { cookie: cookieA },
+    payload: { enabled: false, minSeverity: 'urgent' },
+  })
+  assert.equal(patchCh.statusCode, 200)
+  assert.equal(patchCh.json().channel.enabled, false)
+  assert.equal(patchCh.json().channel.minSeverity, 'urgent')
+
+  const formatted = formatOutboundMessage({
+    title: 'Hạn nộp đồ án CS329',
+    summary: 'Còn 18 giờ trước hạn nộp.',
+    severity: 'urgent',
+    whenLabel: '20:00 hôm nay',
+    location: 'Courses UIT',
+    checklist: ['Chạy test DB', 'Nộp PDF báo cáo'],
+    epistemicGaps: ['Chưa xác minh trạng thái build CI mới nhất'],
+    deepLink: '/hoc-tap',
+  })
+  assert.ok(formatted.includes('Hạn nộp đồ án CS329'))
+  assert.ok(formatted.includes('Chưa xác minh:'))
+  assert.ok(formatted.includes('👉 Mở PAPA: /hoc-tap'))
+
+  const delCh = await app.inject({
+    method: 'DELETE',
+    url: `/api/outbound/channels/${ch.id}`,
+    headers: { cookie: cookieA },
+  })
+  assert.equal(delCh.statusCode, 200)
+
+  // 7. L3 hard-lock enforcement preserved across policy & approve APIs
+  for (const cls of [...L3_HARD_LOCKED_ACTIONS, 'mcp_l3:zalo:send_message']) {
+    await assert.rejects(
+      () => updatePolicy(pool, goalA.ownerId, { actionClass: cls, mode: 'auto_with_undo' }),
+      (err) => err?.code === 'l3-hard-locked',
+    )
+  }
+  const l3Action = await createPreparedAction(pool, {
+    ownerId: goalA.ownerId,
+    actionClass: 'external_call_or_message',
+    tier: 'L3',
+    riskLevel: 'high',
+    title: 'Gửi tin nhắn nhóm Zalo',
+    summary: 'Bắt buộc người dùng xác nhận trực tiếp.',
+  })
+  const noConfirm = await app.inject({
+    method: 'POST',
+    url: `/api/actions/${l3Action.id}/approve`,
+    headers: { cookie: cookieA },
+    payload: {},
+  })
+  assert.equal(noConfirm.statusCode, 400)
+  assert.equal(noConfirm.json().code, 'l3-confirmation-required')
+
+  const confirmed = await app.inject({
+    method: 'POST',
+    url: `/api/actions/${l3Action.id}/approve`,
+    headers: { cookie: cookieA },
+    payload: { confirm: true },
+  })
+  assert.equal(confirmed.statusCode, 200, confirmed.body)
+  assert.equal(confirmed.json().action.status, 'applied')
+
+  await assert.rejects(
+    () => undoAction(pool, goalA.ownerId, l3Action.id),
+    (err) => err?.code === 'l3-not-undoable',
+  )
+})
