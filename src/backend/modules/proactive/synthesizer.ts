@@ -73,7 +73,13 @@ function formatVnd(amount: number): string {
 function formatVnTime(iso: string | null): string {
   if (!iso) return 'chưa rõ giờ'
   const ms = Date.parse(iso)
-  if (!Number.isFinite(ms)) return iso
+  if (!Number.isFinite(ms)) {
+    return iso
+      .replace(/\s+/g, ' ')
+      .replace(/[<>]/g, (ch) => (ch === '<' ? '‹' : '›'))
+      .trim()
+      .slice(0, 60)
+  }
   return new Intl.DateTimeFormat('vi-VN', {
     day: '2-digit',
     month: '2-digit',
@@ -392,7 +398,7 @@ export async function buildEvidenceDigest(
     )
     for (const b of expenses.upcomingBills) {
       lines.push(
-        `- Bill: ${flattenUntrusted(b.label, 120)} ${formatVnd(b.amountVnd)} due ${b.nextDueDate}`,
+        `- Bill: ${flattenUntrusted(b.label, 120)} ${formatVnd(b.amountVnd)} due ${flattenUntrusted(b.nextDueDate, 40)}`,
       )
     }
   }

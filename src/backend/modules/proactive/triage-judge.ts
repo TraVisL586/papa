@@ -352,7 +352,7 @@ export function sanitizeInternalRoute(raw: string | null | undefined): string | 
 }
 
 function stripDigestFenceTags(raw: string): string {
-  return String(raw ?? '').replace(/<\/?untrusted_digest>/gi, '')
+  return String(raw ?? '').replace(/[<>]/g, (ch) => (ch === '<' ? '‹' : '›'))
 }
 
 export function sanitizeJudgeCitations(

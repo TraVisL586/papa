@@ -10,6 +10,10 @@ export function sanitizeTextForCompaction(text) {
     .replace(/\b\d{9,12}\b/g, '[ma-so]')
     .replace(/https?:\/\/\S+/gi, '[link]')
     .replace(
+      /(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AIza[0-9A-Za-z_-]{10,}|\bbearer\s+\S{8,})/gi,
+      '[bao-mat]',
+    )
+    .replace(
       /\b(?:m[ậa]t\s*kh[ẩa]u|password|pass|m[ãa]\s*otp|otp|stk|s[ốo]\s*t[àa]i\s*kho[ảa]n|cccd|cmnd)\s*(?:l[àa]|:|=)?\s*[^\s,;]+/gi,
       '[bao-mat]',
     )

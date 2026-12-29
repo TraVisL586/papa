@@ -970,7 +970,9 @@
   .harness-row-compact,
   .harness-new-chat,
   .harness-tab,
-  .harness-model-chip {
+  .harness-model-chip,
+  .papa-budget-form input,
+  .papa-budget-form select {
     min-height: 44px;
   }
   .harness-topbar .ambient-trigger {
@@ -1062,7 +1064,7 @@
   list-style-position: inside;
   user-select: none;
   padding: 4px 2px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-control);
 }
 
 .papa-details summary:hover {
@@ -1094,7 +1096,7 @@
   min-height: 36px;
   padding: 0 10px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--ink-primary);
   font-family: var(--font-sans);

@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { ToolLoopAgent, stepCountIs } from 'ai'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import type { PgBoss } from 'pg-boss'
 import { z } from 'zod'
 import { GenerativeWidgetSchema, type GenerativeWidget } from '../../../shared/generative-ui.ts'
 import { redactSecrets } from '../byok/crypto.ts'
 import { ByokError, resolveModelForOwner } from '../byok/providers.ts'
 import { modelFromEnvironment } from './harness/ai-provider.ts'
+import { transaction } from '../../platform/transaction.mjs'
 import { listGoals } from '../proactive/goals.ts'
 import {
   recordLlmRpdUsage,
@@ -35,7 +36,7 @@ const ChatInputSchema = z.object({
 function flattenPromptText(raw: string): string {
   return String(raw ?? '')
     .replace(/[\r\n]+/g, ' ')
-    .replace(/<\/?(?:user_durable_memory|earlier_conversation_summary|untrusted_\w+)>/gi, '')
+    .replace(/[<>]/g, (ch) => (ch === '<' ? '‹' : '›'))
     .trim()
 }
 
@@ -147,20 +148,33 @@ export function registerUnifiedHomeChat(
   app.get('/api/chat/conversations/:id', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     const ownerId = resolveOwnerId(request, reply)
-    const id = (request.params as { id?: string }).id ?? defaultConversationId
-    const turns = await conversations.list(pool, ownerId, id)
-    return { conversationId: id, turns }
+    const parsedId = z
+      .string()
+      .uuid()
+      .safeParse((request.params as { id?: string }).id)
+    if (!parsedId.success) {
+      return reply.code(400).send({ code: 'invalid-conversation-id', error: 'ID không hợp lệ.' })
+    }
+    const turns = await conversations.list(pool, ownerId, parsedId.data)
+    return { conversationId: parsedId.data, turns }
   })
 
   app.delete('/api/chat/conversations/:id', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     const ownerId = resolveOwnerId(request, reply)
-    const id = (request.params as { id?: string }).id
-    if (!id || !pool) return reply.code(200).send({ ok: true })
+    const parsedId = z
+      .string()
+      .uuid()
+      .safeParse((request.params as { id?: string }).id)
+    if (!parsedId.success) {
+      return reply.code(400).send({ code: 'invalid-conversation-id', error: 'ID không hợp lệ.' })
+    }
+    if (!pool) return reply.code(200).send({ ok: true })
     await pool.query('DELETE FROM agent_chat_turns WHERE recipient = $1 AND conversation_id = $2', [
       ownerId,
-      id,
+      parsedId.data,
     ])
+    await conversations.clearSummary(pool, ownerId, parsedId.data)
     return { ok: true }
   })
 
@@ -245,6 +259,9 @@ export function registerUnifiedHomeChat(
     })
 
     const memoryEnabled = await adaptiveRepo.isMemoryEnabled(ownerId).catch(() => false)
+    const memGrant = memoryEnabled
+      ? await adaptiveRepo.readMemoryGrant(ownerId).catch(() => null)
+      : null
     let durableMemories: LearnedPreferenceView[] = []
     let earlierSummary: string | null = null
     if (memoryEnabled) {
@@ -273,7 +290,7 @@ export function registerUnifiedHomeChat(
             activeGoalsSummary = goals
               .map(
                 (g) =>
-                  `- [${g.priority}/${g.domain}] ${g.title}${g.lastDecision ? ` (last: ${g.lastDecision})` : ''}`,
+                  `- [${flattenPromptText(g.priority)}/${flattenPromptText(g.domain)}] ${flattenPromptText(g.title)}${g.lastDecision ? ` (last: ${flattenPromptText(g.lastDecision)})` : ''}`,
               )
               .join('\n')
           }
@@ -343,10 +360,13 @@ export function registerUnifiedHomeChat(
           let promptTokens = 0
           let completionTokens = 0
           if (!abortController.signal.aborted) {
+            let usageTimer: ReturnType<typeof setTimeout> | undefined
             try {
               const totalUsage = await Promise.race([
                 Promise.resolve(stream.totalUsage),
-                new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
+                new Promise<null>((resolve) => {
+                  usageTimer = setTimeout(() => resolve(null), 500)
+                }),
               ])
               if (totalUsage) {
                 promptTokens = Math.max(0, Math.floor(totalUsage.inputTokens ?? 0))
@@ -355,6 +375,8 @@ export function registerUnifiedHomeChat(
             } catch {
               promptTokens = 0
               completionTokens = 0
+            } finally {
+              if (usageTimer) clearTimeout(usageTimer)
             }
           }
           await recordLlmRpdUsage(pool, {
@@ -441,8 +463,15 @@ export function registerUnifiedHomeChat(
       response: responseRecord,
     }
 
-    if (memoryEnabled && pool && history.length + 1 > 10 && !abortController.signal.aborted) {
+    if (
+      memoryEnabled &&
+      memGrant &&
+      pool &&
+      history.length + 1 > 10 &&
+      !abortController.signal.aborted
+    ) {
       const olderTurns = [...history, turnPayload].slice(0, -10)
+      const compactNow = new Date()
       void (async () => {
         try {
           const compactResolved = await resolveModelForOwner(pool, ownerId, {
@@ -456,6 +485,7 @@ export function registerUnifiedHomeChat(
             modelId: compactResolved.modelId,
             purpose: 'other',
             count: 1,
+            now: compactNow,
           }).catch(() => false)
           if (!reserved) return
           const existing = await conversations
@@ -475,10 +505,19 @@ export function registerUnifiedHomeChat(
             },
           })
           if (summary) {
-            await conversations.writeSummary(pool, ownerId, input.conversationId, {
-              summary,
-              coveredCount: olderTurns.length,
-              lastTurnId: olderTurns.at(-1)?.id ?? null,
+            await transaction(pool, async (client: PoolClient) => {
+              const stillAllowed = await adaptiveRepo.isMemoryEnabled(
+                ownerId,
+                client,
+                true,
+                memGrant,
+              )
+              if (!stillAllowed) return
+              await conversations.writeSummary(client, ownerId, input.conversationId, {
+                summary,
+                coveredCount: olderTurns.length,
+                lastTurnId: olderTurns.at(-1)?.id ?? null,
+              })
             })
           }
           await recordLlmUsageTokens(pool, {
@@ -488,6 +527,7 @@ export function registerUnifiedHomeChat(
             purpose: 'other',
             promptTokens: compactUsage.promptTokens,
             completionTokens: compactUsage.completionTokens,
+            now: compactNow,
           }).catch(() => {})
         } catch {
           // Best-effort background compaction must never break chat delivery.

@@ -23,6 +23,7 @@ const REFERENCE_PRICING_PER_1M: readonly { match: string; price: ModelPricingPer
   { match: 'gpt-4.1-mini', price: { inputUsd: 0.4, outputUsd: 1.6 } },
   { match: 'gpt-4.1', price: { inputUsd: 2.0, outputUsd: 8.0 } },
   { match: 'gpt-4o-mini', price: { inputUsd: 0.15, outputUsd: 0.6 } },
+  { match: 'gpt-4o', price: { inputUsd: 2.5, outputUsd: 10.0 } },
   { match: 'claude-haiku-4-5', price: { inputUsd: 1.0, outputUsd: 5.0 } },
   { match: 'claude-haiku-4.5', price: { inputUsd: 1.0, outputUsd: 5.0 } },
   { match: 'claude-sonnet-4-5', price: { inputUsd: 3.0, outputUsd: 15.0 } },
@@ -43,8 +44,8 @@ export function estimateModelUsageCost(
 ): { costUsd: number; billingTier: AiBillingTier; pricingEstimated: boolean } {
   const normProvider = provider.trim().toLowerCase()
   const normModel = (modelId ?? '').trim().toLowerCase()
-  const inTok = Math.max(0, Math.floor(promptTokens))
-  const outTok = Math.max(0, Math.floor(completionTokens))
+  const inTok = Number.isFinite(promptTokens) ? Math.max(0, Math.floor(promptTokens)) : 0
+  const outTok = Number.isFinite(completionTokens) ? Math.max(0, Math.floor(completionTokens)) : 0
 
   if (normProvider === 'ollama') {
     return { costUsd: 0, billingTier: 'local', pricingEstimated: false }
@@ -222,8 +223,14 @@ export async function recordLlmRpdUsage(
 ): Promise<void> {
   const usageDate = getUtcDateString(input.now ?? new Date())
   const delta = Math.max(1, Math.floor(input.count ?? 1))
-  const inTok = Math.max(0, Math.floor(input.promptTokens ?? 0))
-  const outTok = Math.max(0, Math.floor(input.completionTokens ?? 0))
+  const inTok =
+    typeof input.promptTokens === 'number' && Number.isFinite(input.promptTokens)
+      ? Math.max(0, Math.floor(input.promptTokens))
+      : 0
+  const outTok =
+    typeof input.completionTokens === 'number' && Number.isFinite(input.completionTokens)
+      ? Math.max(0, Math.floor(input.completionTokens))
+      : 0
   const costUsd =
     typeof input.estimatedCostUsd === 'number' && Number.isFinite(input.estimatedCostUsd)
       ? Math.max(0, Number(input.estimatedCostUsd.toFixed(6)))
@@ -274,8 +281,14 @@ export async function recordLlmUsageTokens(
     now?: Date
   },
 ): Promise<void> {
-  const inTok = Math.max(0, Math.floor(input.promptTokens ?? 0))
-  const outTok = Math.max(0, Math.floor(input.completionTokens ?? 0))
+  const inTok =
+    typeof input.promptTokens === 'number' && Number.isFinite(input.promptTokens)
+      ? Math.max(0, Math.floor(input.promptTokens))
+      : 0
+  const outTok =
+    typeof input.completionTokens === 'number' && Number.isFinite(input.completionTokens)
+      ? Math.max(0, Math.floor(input.completionTokens))
+      : 0
   if (inTok === 0 && outTok === 0 && !input.estimatedCostUsd) return
   const usageDate = getUtcDateString(input.now ?? new Date())
   const costUsd =
@@ -485,10 +498,13 @@ export async function canConsumeBackgroundRpd(
 }
 
 /**
- * Atomically checks the owner's active AI usage budget (requests, estimated USD spend,
- * tokens, or unlimited local) and reserves a request slot BEFORE issuing an outbound
- * background LLM call. Uses a transaction-scoped advisory lock keyed on
- * (ownerId, usageDate) so concurrent sweeps cannot race past the chat reserve.
+ * Atomically checks the owner's active AI usage budget under a 64-bit transaction-scoped
+ * advisory lock keyed on (ownerId, usageDate) before issuing an outbound background LLM call:
+ * - In `requests` mode: `requests_count` is strictly pre-reserved before the HTTP call so
+ *   concurrent sweeps cannot race into `chatReserve`.
+ * - In `spend_usd` and `tokens` modes: gates pre-call against currently recorded spend/tokens,
+ *   while actual usage is settled post-call via `recordLlmUsageTokens` (soft post-call cap).
+ * - In `unlimited` mode: always permits background sweeps.
  */
 export async function tryReserveBackgroundRpd(
   pool: Pool,
@@ -508,7 +524,7 @@ export async function tryReserveBackgroundRpd(
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
-    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
       `rpd:${input.ownerId}:${usageDate}`,
     ])
     const status = await getOwnerRpdBudgetStatus(client, input.ownerId, {

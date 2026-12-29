@@ -436,7 +436,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                       type="number"
                       min="0.01"
                       max="1000"
-                      step="0.05"
+                      step="0.01"
                       value={spendLimitInput}
                       onChange={(e) => setSpendLimitInput(e.target.value)}
                     />

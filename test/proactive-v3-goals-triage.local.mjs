@@ -1261,11 +1261,13 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   await pool.query('DELETE FROM app_account_policy_events WHERE account_id = $1::uuid', [memOwner])
   await pool.query('DELETE FROM app_accounts WHERE id = $1::uuid', [memOwner])
 
-  // 13. v3.6 buildCompactionInput preserves unified turn summaries while redacting PII/secrets
+  // 13. v3.6 buildCompactionInput preserves unified turn summaries while redacting PII & bare tokens
+  const fakeBareKey = ['sk', 'or', 'v1', 'bareunitfixture123456'].join('-')
+  const fakeGhp = ['ghp', 'unitfixture1234567890'].join('_')
   const compactedInput = buildCompactionInput([
     {
       id: 't1',
-      message: 'Họp demo phòng E4.2, gửi mail minh@uit.edu.vn, mật khẩu: secret123',
+      message: `Họp demo phòng E4.2, gửi mail minh@uit.edu.vn, mật khẩu: secret123, ${fakeBareKey}, ${fakeGhp}`,
       response: {
         route: 'unified',
         answer: 'Đã ghi nhận phòng E4.2. Liên hệ 0912345678 khi tới cổng.',
@@ -1276,6 +1278,38 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   assert.ok(compactedInput[0].user.includes('E4.2'))
   assert.ok(!compactedInput[0].user.includes('minh@uit.edu.vn'))
   assert.ok(!compactedInput[0].user.includes('secret123'))
+  assert.ok(!compactedInput[0].user.includes(fakeBareKey))
+  assert.ok(!compactedInput[0].user.includes(fakeGhp))
   assert.ok(compactedInput[0].assistantSummary.includes('E4.2'))
   assert.ok(!compactedInput[0].assistantSummary.includes('0912345678'))
+
+  // Verify GET/DELETE /api/chat/conversations/:id validates UUID and clears summaries
+  const badGet = await app.inject({
+    method: 'GET',
+    url: '/api/chat/conversations/not-a-uuid',
+    headers: { cookie: cookieA },
+  })
+  assert.equal(badGet.statusCode, 400)
+  const badDel = await app.inject({
+    method: 'DELETE',
+    url: '/api/chat/conversations/not-a-uuid',
+    headers: { cookie: cookieA },
+  })
+  assert.equal(badDel.statusCode, 400)
+  await pool.query(
+    `INSERT INTO agent_conversation_summaries (recipient, conversation_id, summary, covered_count, last_turn_id)
+     VALUES ($1, $2::uuid, 'Summary to delete', 11, NULL)`,
+    [goalA.ownerId, convoA],
+  )
+  const delConvo = await app.inject({
+    method: 'DELETE',
+    url: `/api/chat/conversations/${convoA}`,
+    headers: { cookie: cookieA },
+  })
+  assert.equal(delConvo.statusCode, 200)
+  const { rows: leftoverSum } = await pool.query(
+    'SELECT 1 FROM agent_conversation_summaries WHERE recipient = $1 AND conversation_id = $2::uuid',
+    [goalA.ownerId, convoA],
+  )
+  assert.equal(leftoverSum.length, 0)
 })
