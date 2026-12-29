@@ -648,15 +648,35 @@ async function applyActionSideEffect(
     const caseId = typeof payload.caseId === 'string' ? payload.caseId : null
     const proposedStartAt =
       typeof payload.proposedStartAt === 'string' ? payload.proposedStartAt : null
+    const expectedVersion =
+      typeof payload.expectedVersion === 'number' && Number.isInteger(payload.expectedVersion)
+        ? payload.expectedVersion
+        : null
     if (isUuid(caseId) && proposedStartAt) {
-      await client.query(
-        `UPDATE appointment_cases
-         SET event = jsonb_set(event, '{startAt}', to_jsonb($3::text), true),
-             version = version + 1,
-             updated_at = now()
-         WHERE id = $1::uuid AND recipient = $2::uuid`,
-        [caseId, ownerId, proposedStartAt],
-      )
+      const result = expectedVersion
+        ? await client.query(
+            `UPDATE appointment_cases
+             SET event = jsonb_set(event, '{startAt}', to_jsonb($3::text), true),
+                 version = version + 1,
+                 updated_at = now()
+             WHERE id = $1::uuid AND recipient = $2::uuid AND version = $4`,
+            [caseId, ownerId, proposedStartAt, expectedVersion],
+          )
+        : await client.query(
+            `UPDATE appointment_cases
+             SET event = jsonb_set(event, '{startAt}', to_jsonb($3::text), true),
+                 version = version + 1,
+                 updated_at = now()
+             WHERE id = $1::uuid AND recipient = $2::uuid`,
+            [caseId, ownerId, proposedStartAt],
+          )
+      if (expectedVersion && !result.rowCount) {
+        throw new AutonomyError(
+          409,
+          'calendar-version-conflict',
+          'Cuộc hẹn đã thay đổi trước khi áp dụng. Vui lòng xem lại thẻ mới nhất.',
+        )
+      }
     }
   }
 
@@ -1007,7 +1027,7 @@ export async function dismissAction(
     if (row.status === 'dismissed') {
       return { action: mapActionRow(row), idempotent: true, demoted: false }
     }
-    if (row.status !== 'prepared' && row.status !== 'applied') {
+    if (row.status !== 'prepared') {
       throw new AutonomyError(
         409,
         'action-not-dismissable',

@@ -244,7 +244,7 @@ export function registerNotifications(app, guest, accountSession = () => undefin
           workshop: 'workshop',
         }
         const urgent = caseKind === 'appointment' && dedupeKey.endsWith(':voice')
-        const inTransaction = typeof client.connect !== 'function'
+        const inTransaction = !('totalCount' in client && typeof client.connect === 'function')
         if (inTransaction) await client.query('SAVEPOINT papa_attention_gate')
         try {
           const decision = await attentionGate(client, sessionId, {

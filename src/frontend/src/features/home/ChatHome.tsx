@@ -708,6 +708,7 @@ export function ChatHome({
     const onPrefill = (event: Event) => {
       const text = (event as CustomEvent<{ text?: string }>).detail?.text
       if (typeof text === 'string' && text.trim()) {
+        window.clearTimeout(draftSaveTimer.current)
         draft.current = text
         setMessage(text)
         if (outboxKeyRef.current) persistDraft(outboxKeyRef.current, text)

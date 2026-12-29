@@ -450,14 +450,13 @@ test(
     assert.equal(undo1.statusCode, 200)
     assert.equal(undo1.json().demoted, false)
 
-    const dismiss2 = await app.inject({
+    const undo2 = await app.inject({
       method: 'POST',
-      url: `/api/actions/${secondApplied.id}/dismiss`,
+      url: `/api/actions/${secondApplied.id}/undo`,
       headers: { 'x-test-owner': ownerId },
-      payload: { reason: 'Không đúng chi nhánh mong muốn' },
     })
-    assert.equal(dismiss2.statusCode, 200)
-    assert.equal(dismiss2.json().demoted, true)
+    assert.equal(undo2.statusCode, 200)
+    assert.equal(undo2.json().demoted, true)
 
     const finalAutonomy = await app.inject({
       url: '/api/autonomy',

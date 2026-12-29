@@ -117,6 +117,11 @@ async function ensureDemoAccount(pool: Pool): Promise<DemoAccountRecord> {
 
     let account = existing.rows[0]
     if (!account) {
+      const usernameTaken = await client.query<{ id: string }>(
+        `SELECT id FROM app_accounts WHERE username = $1 LIMIT 1`,
+        [DEMO_ACCOUNT_USERNAME],
+      )
+      const insertUsername = usernameTaken.rowCount ? 'papa_demo_sandbox' : DEMO_ACCOUNT_USERNAME
       const inserted = await client.query<{
         id: string
         username: string
@@ -126,7 +131,7 @@ async function ensureDemoAccount(pool: Pool): Promise<DemoAccountRecord> {
         `INSERT INTO app_accounts (username, email, ai_memory_enabled)
          VALUES ($1, $2, true)
          RETURNING id, username, email, ai_memory_enabled`,
-        [DEMO_ACCOUNT_USERNAME, DEMO_ACCOUNT_EMAIL],
+        [insertUsername, DEMO_ACCOUNT_EMAIL],
       )
       account = inserted.rows[0]
     }

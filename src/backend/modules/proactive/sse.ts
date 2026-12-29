@@ -25,8 +25,10 @@ type ClientEntry = {
 
 function writeSseFrame(res: ServerResponse, eventName: string, id: string, data: unknown) {
   if (res.writableEnded || res.destroyed) return
+  const safeId = id.replace(/[\r\n]/g, '')
+  const safeEvent = eventName.replace(/[\r\n]/g, '')
   try {
-    res.write(`id: ${id}\nevent: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`)
+    res.write(`id: ${safeId}\nevent: ${safeEvent}\ndata: ${JSON.stringify(data)}\n\n`)
   } catch {
     // Ignore write errors on closing sockets; close handler cleans up.
   }
@@ -313,6 +315,7 @@ export function registerProactiveSse(app: FastifyInstance, options: RegisterProa
             payload: { entityId: signal.entityId, dedupeKey: signal.dedupeKey, replayed: true },
             timestamp: signal.createdAt,
           }
+          if (entry.seenIds.has(replayEvent.id)) continue
           entry.seenIds.add(replayEvent.id)
           writeSseFrame(reply.raw, 'signal', replayEvent.id, replayEvent)
         }
