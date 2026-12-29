@@ -305,7 +305,7 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
               type="text"
               required
               aria-label="Danh mục"
-              placeholder="Danh mục (vd: food)"
+              placeholder="Danh mục (vd: Ăn uống)"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
             />

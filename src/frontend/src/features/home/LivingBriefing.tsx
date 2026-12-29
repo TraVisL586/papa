@@ -23,10 +23,10 @@ const TIER_LABEL: Record<BriefingItem['tier'], string> = {
 
 function safeExternalUrl(url: string | null | undefined): string | null {
   if (!url) return null
-  if (url.startsWith('/')) return url
+  if (/^\/(?!\/)/.test(url)) return url
   try {
     const parsed = new URL(url)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
+    return parsed.protocol === 'https:' ? parsed.toString() : null
   } catch {
     return null
   }
@@ -481,11 +481,12 @@ export function LivingBriefing({
         <details className="briefing-digest" open={autoActed.length <= 2}>
           <summary>
             <span>PAPA đã xử lý ({autoActed.length})</span>
-            <span className="briefing-digest-meta">Biên lai hoàn tác 24h</span>
+            <span className="briefing-digest-meta">Biên lai thực thi</span>
           </summary>
           <ul className="briefing-digest-list">
             {autoActed.map((item) => {
               const receipt = item.receipt
+              const canUndoNow = Boolean(item.canUndo && item.status === 'applied')
               return (
                 <li key={item.id} className="briefing-digest-item-stack">
                   <div className="briefing-receipt">
@@ -493,7 +494,7 @@ export function LivingBriefing({
                       <span className="briefing-receipt-status">
                         ✓ {receipt?.statusLabel ?? item.title}
                       </span>
-                      {item.canUndo && item.status === 'applied' && (
+                      {canUndoNow && (
                         <button
                           type="button"
                           className="secondary papa-btn-sm"

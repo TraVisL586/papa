@@ -104,27 +104,30 @@ function mapBriefingItem(row: LedgerBriefingRow, now: Date): BriefingItem {
       : null
   const receipt = ActionReceiptSchema.safeParse(fp.receipt).success
     ? ActionReceiptSchema.parse(fp.receipt)
-    : buildReceiptForAction({
-        id: row.id,
-        owner_id: row.owner_id ?? '',
-        signal_id: row.signal_id,
-        action_class: row.action_class,
-        tier: row.tier,
-        status: row.status,
-        risk_level: row.risk_level,
-        title: row.title,
-        summary: row.summary,
-        why_now: row.why_now,
-        source_label: row.source_label,
-        target_route: row.target_route,
-        forward_payload: fp,
-        undo_payload: row.undo_payload,
-        undo_expires_at: row.undo_expires_at,
-        executed_at: row.executed_at ?? null,
-        undone_at: row.undone_at ?? null,
-        created_at: row.created_at,
-        updated_at: row.updated_at ?? row.created_at,
-      })
+    : buildReceiptForAction(
+        {
+          id: row.id,
+          owner_id: row.owner_id ?? '',
+          signal_id: row.signal_id,
+          action_class: row.action_class,
+          tier: row.tier,
+          status: row.status,
+          risk_level: row.risk_level,
+          title: row.title,
+          summary: row.summary,
+          why_now: row.why_now,
+          source_label: row.source_label,
+          target_route: row.target_route,
+          forward_payload: fp,
+          undo_payload: row.undo_payload,
+          undo_expires_at: row.undo_expires_at,
+          executed_at: row.executed_at ?? null,
+          undone_at: row.undone_at ?? null,
+          created_at: row.created_at,
+          updated_at: row.updated_at ?? row.created_at,
+        },
+        now,
+      )
 
   return {
     id: row.id,
@@ -286,7 +289,7 @@ async function computeV2PulseCounters(
      WHERE owner_id = $1 AND status = 'prepared'
        AND (CASE
          WHEN jsonb_typeof(forward_payload->'snoozedUntil') = 'string'
-           AND (forward_payload->>'snoozedUntil') ~ '^\\d{4}-\\d{2}-\\d{2}T'
+           AND (forward_payload->>'snoozedUntil') ~ '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
          THEN (forward_payload->>'snoozedUntil')::timestamptz
          ELSE NULL
        END) > $2::timestamptz`,
@@ -411,7 +414,7 @@ export async function synthesizeBriefing(
        WHERE l.owner_id = $1 AND l.status = 'prepared'
          AND COALESCE((CASE
            WHEN jsonb_typeof(l.forward_payload->'snoozedUntil') = 'string'
-             AND (l.forward_payload->>'snoozedUntil') ~ '^\\d{4}-\\d{2}-\\d{2}T'
+             AND (l.forward_payload->>'snoozedUntil') ~ '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
            THEN (l.forward_payload->>'snoozedUntil')::timestamptz
            ELSE NULL
          END) > $2::timestamptz, false) = false
@@ -428,7 +431,7 @@ export async function synthesizeBriefing(
        WHERE owner_id = $1 AND status = 'prepared'
          AND COALESCE((CASE
            WHEN jsonb_typeof(forward_payload->'snoozedUntil') = 'string'
-             AND (forward_payload->>'snoozedUntil') ~ '^\\d{4}-\\d{2}-\\d{2}T'
+             AND (forward_payload->>'snoozedUntil') ~ '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
            THEN (forward_payload->>'snoozedUntil')::timestamptz
            ELSE NULL
          END) > $2::timestamptz, false) = false`,
@@ -443,6 +446,7 @@ export async function synthesizeBriefing(
        FROM proactive_action_ledger l
        LEFT JOIN life_signals s ON s.id = l.signal_id
        WHERE l.owner_id = $1
+         AND l.tier = 'L2'
          AND l.status = 'applied'
          AND l.executed_at >= $2::timestamptz - interval '24 hours'
        ORDER BY l.executed_at DESC

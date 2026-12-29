@@ -463,6 +463,8 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
     try {
       await updateOutboundChannel(ch.id, { enabled: !ch.enabled })
       await loadAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chưa cập nhật được trạng thái kênh đẩy.')
     } finally {
       setBusy(false)
     }
@@ -489,10 +491,13 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
 
   async function handleDeleteChannel(ch: OutboundChannel) {
     setBusy(true)
+    setError('')
     try {
       await deleteOutboundChannel(ch.id)
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       await loadAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chưa xóa được kênh đẩy.')
     } finally {
       setBusy(false)
     }
@@ -1174,7 +1179,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                     <input
                       type="password"
                       autoComplete="off"
-                      placeholder="Mã bí mật ký HMAC"
+                      placeholder="Ký header X-PAPA-Signature-256: sha256=…"
                       value={outSecret}
                       onChange={(e) => setOutSecret(e.target.value)}
                     />

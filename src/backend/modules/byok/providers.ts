@@ -383,6 +383,27 @@ export type BuildModelInput = {
   baseUrl?: string | null
 }
 
+export function createOpenRouterFreeNoReasoningFetch(baseFetch: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    if (
+      init &&
+      (!init.method || init.method.toUpperCase() === 'POST') &&
+      typeof init.body === 'string'
+    ) {
+      try {
+        const parsed = JSON.parse(init.body) as Record<string, unknown>
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          parsed.reasoning = { enabled: false }
+          return baseFetch(input, { ...init, body: JSON.stringify(parsed) })
+        }
+      } catch {
+        // Leave non-JSON bodies untouched.
+      }
+    }
+    return baseFetch(input, init)
+  }
+}
+
 export function buildLanguageModel(input: BuildModelInput): LanguageModel {
   const model = input.model.trim()
   if (!model) throw new ByokError(400, 'missing-model', 'Model ID is required')
@@ -413,7 +434,14 @@ export function buildLanguageModel(input: BuildModelInput): LanguageModel {
     const baseURL = input.baseUrl
       ? validateSafeEndpointUrl(input.baseUrl, { allowLoopback: false })
       : 'https://openrouter.ai/api/v1'
-    return createOpenAI({ baseURL, apiKey }).chat(model)
+    const openRouterFetch = model.endsWith(':free')
+      ? createOpenRouterFreeNoReasoningFetch(fetch)
+      : undefined
+    return createOpenAI({
+      baseURL,
+      apiKey,
+      ...(openRouterFetch ? { fetch: openRouterFetch } : {}),
+    }).chat(model)
   }
 
   if (input.provider === 'ollama') {

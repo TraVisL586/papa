@@ -7,9 +7,9 @@ import { emitLifeSignal } from './signal-bus.ts'
 
 // Deterministic privacy redaction patterns for OTP codes, auth tokens, and API secrets.
 const SECRET_TOKEN_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
+  /\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{8,}:[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
 const OTP_CONTEXT_RE =
-  /((?:otp|mã\s*xác\s*(?:nhận|thực)|mã\s*bảo\s*mật|code|passcode|pin|verification\s*code|2fa)[^\d]{0,16})(\d{4,8})\b/gi
+  /((?:otp|mã\s*xác\s*(?:nhận|thực)|mã\s*bảo\s*mật|mã\s*đăng\s*nhập|mật\s*khẩu\s*tạm|code|passcode|pin|verification\s*code|2fa)[^\d]{0,16})(\d{4,8})\b/gi
 const STANDALONE_6DIGIT_RE = /\b(\d{6})\b/g
 
 export function redactSensitiveNotificationText(input: string): {
@@ -72,23 +72,31 @@ export async function ingestOsNotifications(
   let totalRedacted = 0
 
   const sanitized = parsed.notifications.map((item) => {
+    const appRedacted = redactSensitiveNotificationText(item.appName)
+    const groupRedacted = item.groupLabel
+      ? redactSensitiveNotificationText(item.groupLabel)
+      : { text: null, redactedCount: 0 }
     const titleRedacted = redactSensitiveNotificationText(item.title)
     const bodyRedacted = redactSensitiveNotificationText(item.bodyPreview ?? '')
-    totalRedacted += titleRedacted.redactedCount + bodyRedacted.redactedCount
+    totalRedacted +=
+      appRedacted.redactedCount +
+      groupRedacted.redactedCount +
+      titleRedacted.redactedCount +
+      bodyRedacted.redactedCount
     const receivedAtIso = item.receivedAt ?? new Date().toISOString()
     const dedupeKey =
       item.dedupeKey?.trim() ||
       buildDedupeKey({
-        appName: item.appName,
-        groupLabel: item.groupLabel ?? null,
+        appName: appRedacted.text,
+        groupLabel: groupRedacted.text,
         title: titleRedacted.text,
         bodyPreview: bodyRedacted.text,
         receivedAtIso,
       })
 
     return {
-      appName: item.appName,
-      groupLabel: item.groupLabel ?? null,
+      appName: appRedacted.text,
+      groupLabel: groupRedacted.text,
       title: titleRedacted.text,
       bodyPreview: bodyRedacted.text.slice(0, 600),
       receivedAtIso,
@@ -100,6 +108,7 @@ export async function ingestOsNotifications(
     let inserted = 0
     let duplicates = 0
     const insertedTitles: string[] = []
+    let firstInsertedDedupeKey: string | null = null
 
     for (const item of sanitized) {
       const res = await client.query<{ id: string }>(
@@ -120,6 +129,7 @@ export async function ingestOsNotifications(
       )
       if (res.rowCount && res.rows[0]) {
         inserted += 1
+        if (!firstInsertedDedupeKey) firstInsertedDedupeKey = item.dedupeKey
         insertedTitles.push(`${item.appName}: ${item.title}`.slice(0, 120))
       } else {
         duplicates += 1
@@ -127,8 +137,7 @@ export async function ingestOsNotifications(
     }
 
     let signalId: string | null = null
-    if (inserted > 0) {
-      const first = sanitized[0]
+    if (inserted > 0 && firstInsertedDedupeKey) {
       const { signal } = await emitLifeSignal(
         client,
         {
@@ -136,7 +145,7 @@ export async function ingestOsNotifications(
           domain: 'os',
           signalType: 'os.notification_received',
           severity: 'attention',
-          dedupeKey: `os.notif:${first.dedupeKey}:${inserted}`,
+          dedupeKey: `os.notif:${firstInsertedDedupeKey}:${inserted}`,
           payload: {
             count: inserted,
             apps: [...new Set(sanitized.map((s) => s.appName))],

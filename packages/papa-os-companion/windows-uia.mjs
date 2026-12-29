@@ -382,9 +382,9 @@ Start-Process $u
 }
 
 const NOTIF_SECRET_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
+  /\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{8,}:[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
 const NOTIF_OTP_CONTEXT_RE =
-  /((?:otp|mã\s*xác\s*(?:nhận|thực)|mã\s*bảo\s*mật|code|passcode|pin|verification\s*code|2fa)[^\d]{0,16})(\d{4,8})\b/gi
+  /((?:otp|mã\s*xác\s*(?:nhận|thực)|mã\s*bảo\s*mật|mã\s*đăng\s*nhập|mật\s*khẩu\s*tạm|code|passcode|pin|verification\s*code|2fa)[^\d]{0,16})(\d{4,8})\b/gi
 const NOTIF_6DIGIT_RE = /\b(\d{6})\b/g
 
 function redactNotificationField(raw) {
@@ -398,7 +398,9 @@ function redactNotificationField(raw) {
 /**
  * L0 read-only Windows 11 toast/notification reader using WinRT UserNotificationListener.
  * Applies strict on-device appAllowlist + groupKeywords filtering and OTP/token redaction
- * before returning results. Never reads or automates Zalo Web sessions.
+ * before returning results. Note: empty `appAllowlist: []` matches all toast apps (prefer
+ * passing explicit allowlisted apps such as `["zalo", "messenger"]`). Never reads or automates
+ * Zalo Web sessions.
  */
 export async function listOsNotifications({
   appAllowlist = [],
@@ -437,7 +439,9 @@ try {
   })[0]
   function AwaitWinRT($winRtTask, $resultType) {
     $netTask = $asTaskGeneric.MakeGenericMethod($resultType).Invoke($null, @($winRtTask))
-    $netTask.Wait(5000) | Out-Null
+    if (-not $netTask.Wait(5000)) {
+      throw 'WinRT timeout'
+    }
     return $netTask.Result
   }
 
@@ -479,12 +483,12 @@ try {
 
     if ($rawApps.Count -gt 0) {
       $appHit = $false
-      foreach ($a in $rawApps) { if ($appLower -like "*$a*") { $appHit = $true; break } }
+      foreach ($a in $rawApps) { if ($appLower.Contains([string]$a)) { $appHit = $true; break } }
       if (-not $appHit) { continue }
     }
     if ($rawKws.Count -gt 0) {
       $kwHit = $false
-      foreach ($k in $rawKws) { if ($combinedLower -like "*$k*") { $kwHit = $true; break } }
+      foreach ($k in $rawKws) { if ($combinedLower.Contains([string]$k)) { $kwHit = $true; break } }
       if (-not $kwHit) { continue }
     }
 

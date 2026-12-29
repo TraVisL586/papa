@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 import {
   CreateOutboundChannelSchema,
@@ -328,27 +328,28 @@ async function deliverToSingleChannel(
         throw new Error('Thiếu HTTPS endpoint URL cho Webhook.')
       }
       const safeUrl = validateWebhookUrlStrict(row.endpoint_url)
+      const payloadBody = JSON.stringify({
+        source: 'papa-v3',
+        severity: alert.severity,
+        title: alert.title,
+        summary: alert.summary,
+        formattedText,
+        deepLink: alert.deepLink ?? '/',
+        citations: alert.citations ?? [],
+        epistemicGaps: alert.epistemicGaps ?? [],
+        sentAt: new Date().toISOString(),
+      })
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (secret) {
-        headers.Authorization = secret.startsWith('Bearer ') ? secret : `Bearer ${secret}`
-        headers['X-PAPA-Secret'] = secret
+        const sig = createHmac('sha256', secret).update(payloadBody).digest('hex')
+        headers['X-PAPA-Signature-256'] = `sha256=${sig}`
       }
       response = await safeFetch(
         safeUrl,
         {
           method: 'POST',
           headers,
-          body: JSON.stringify({
-            source: 'papa-v3',
-            severity: alert.severity,
-            title: alert.title,
-            summary: alert.summary,
-            formattedText,
-            deepLink: alert.deepLink ?? '/',
-            citations: alert.citations ?? [],
-            epistemicGaps: alert.epistemicGaps ?? [],
-            sentAt: new Date().toISOString(),
-          }),
+          body: payloadBody,
           signal: AbortSignal.timeout(8_000),
         },
         { allowLoopback: false, allowHttpPublic: false, maxRedirects: 0 },
@@ -407,7 +408,8 @@ async function deliverToSingleChannel(
     }
   } catch (err) {
     const raw = err instanceof Error ? err.message : 'Outbound delivery failed'
-    const safeMsg = redactSecrets(raw, [secret]).slice(0, 200)
+    const encodedSecret = secret ? encodeURIComponent(secret) : null
+    const safeMsg = redactSecrets(raw, [secret, encodedSecret]).slice(0, 200)
     const {
       rows: [saved],
     } = await pool.query<OutboundChannelRow>(

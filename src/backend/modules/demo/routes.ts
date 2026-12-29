@@ -239,6 +239,72 @@ async function wipeSandboxOwnerData(client: PoolClient, ownerId: string) {
   }
 }
 
+async function seedGoalForScenario(
+  client: PoolClient,
+  ownerId: string,
+  opts: {
+    title: string
+    description: string
+    domain: string
+    priority: 'low' | 'medium' | 'high'
+    linkedSources: string[]
+    lastDecision: 'act' | 'silent' | 'wait_until'
+    lastReason: string
+    nextCheckOffsetHours: number
+    contextNotes?: string
+  },
+): Promise<string> {
+  const goalId = randomUUID()
+  await client.query(
+    `INSERT INTO standing_goals
+       (id, owner_id, title, description, domain, priority, status, linked_sources, next_check_at, last_evaluated_at, last_decision, last_reason, context_notes)
+     VALUES ($1::uuid, $2, $3, $4, $5, $6, 'active', $7::jsonb, now() + make_interval(hours => $8), now(), $9, $10, $11)`,
+    [
+      goalId,
+      ownerId,
+      opts.title,
+      opts.description,
+      opts.domain,
+      opts.priority,
+      JSON.stringify(opts.linkedSources),
+      opts.nextCheckOffsetHours,
+      opts.lastDecision,
+      opts.lastReason,
+      opts.contextNotes ?? '',
+    ],
+  )
+  return goalId
+}
+
+async function hasExistingOwnerWorkspaceData(pool: Pool, ownerId: string): Promise<boolean> {
+  const {
+    rows: [counts],
+  } = await pool.query<{
+    goals: number
+    ledger: number
+    outbound: number
+    appts: number
+  }>(
+    `SELECT
+       (SELECT count(*)::int FROM standing_goals WHERE owner_id = $1) AS goals,
+       (SELECT count(*)::int FROM proactive_action_ledger WHERE owner_id = $1) AS ledger,
+       (SELECT count(*)::int FROM outbound_channels WHERE owner_id = $1) AS outbound,
+       CASE
+         WHEN to_regclass('public.appointment_cases') IS NOT NULL
+           AND $1 ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+         THEN (SELECT count(*)::int FROM appointment_cases WHERE recipient = $1::uuid)
+         ELSE 0
+       END AS appts`,
+    [ownerId],
+  )
+  return Boolean(
+    (counts?.goals ?? 0) > 0 ||
+    (counts?.ledger ?? 0) > 0 ||
+    (counts?.outbound ?? 0) > 0 ||
+    (counts?.appts ?? 0) > 0,
+  )
+}
+
 function addDaysVn(days: number): string {
   const base = new Date(`${getVietnamDateString(new Date())}T00:00:00Z`)
   base.setUTCDate(base.getUTCDate() + days)
@@ -261,6 +327,27 @@ async function seedStudyCalendarTriage(client: PoolClient, ownerId: string) {
        ($2::uuid, $3, $4::uuid, 'demo-uit-se373', 'SE373', 'Quiz Chương 4: Autonomy & Safety', $6::timestamptz, 'upcoming', 'Mô phỏng')`,
     [randomUUID(), randomUUID(), ownerId, feedId, due1, due2],
   )
+  const goalStudyId = await seedGoalForScenario(client, ownerId, {
+    title: 'Không lỡ deadline CS329 & SE373',
+    description: 'Theo dõi lịch học .ics và tự tìm khung giờ trống trên lịch cá nhân.',
+    domain: 'study',
+    priority: 'high',
+    linkedSources: ['study_ics', 'calendar'],
+    lastDecision: 'act',
+    lastReason: 'Lab 3 CS329 còn ~18h và khớp lịch trống tối nay.',
+    nextCheckOffsetHours: 4,
+    contextNotes: 'Ưu tiên khung 19:30–21:00',
+  })
+  await seedGoalForScenario(client, ownerId, {
+    title: 'Ôn Quiz Chương 4 SE373',
+    description: 'Chưa sát hạn — tự hẹn kiểm tra lại trước hạn 24h.',
+    domain: 'study',
+    priority: 'medium',
+    linkedSources: ['study_ics'],
+    lastDecision: 'wait_until',
+    lastReason: 'Quiz còn >40h; tự hẹn kiểm tra lại sau 18h.',
+    nextCheckOffsetHours: 18,
+  })
   const { signal } = await emitLifeSignal(
     client,
     {
@@ -280,6 +367,38 @@ async function seedStudyCalendarTriage(client: PoolClient, ownerId: string) {
     { skipEnqueue: true },
   )
   await runStudyDeadlineRipple(client, ownerId, signal)
+  await createPreparedAction(client, {
+    ownerId,
+    signalId: signal.id,
+    actionClass: 'study_block_plan',
+    tier: 'L1',
+    riskLevel: 'medium',
+    title: '[SE373] Quiz Chương 4: Autonomy & Safety (còn ~42h)',
+    summary:
+      'Đồng bộ .ics phát hiện bài Quiz sắp mở hạn. Đề xuất thêm khung ôn 45 phút vào sáng mai.',
+    whyNow: 'Liên kết mục tiêu "Không lỡ deadline CS329 & SE373".',
+    sourceLabel: 'Mô phỏng',
+    targetRoute: '/hoc-tap',
+    forwardPayload: {
+      domain: 'study',
+      goalId: goalStudyId,
+      goalTitle: 'Không lỡ deadline CS329 & SE373',
+      citations: [
+        {
+          label: '[SE373] Quiz Chương 4 (.ics)',
+          source: 'study_ics',
+          url: '/hoc-tap',
+          excerpt: 'Còn ~42h',
+        },
+      ],
+      epistemicGaps: ['Chưa xác minh độ dài câu hỏi vì chưa kết nối Moodle WebService.'],
+      microActions: [
+        { kind: 'approve', label: 'Đặt nhắc ôn' },
+        { kind: 'snooze', label: 'Nhắc sau 2h', payload: { minutes: 120 } },
+        { kind: 'discuss', label: 'Trao đổi' },
+      ],
+    },
+  })
   await recordAttentionDecision(client, ownerId, {
     signalType: 'study.feed_poll_unchanged',
     domain: 'study',
@@ -413,6 +532,26 @@ async function seedMcpHitlSafety(client: PoolClient, ownerId: string) {
     { skipEnqueue: true },
   )
   await runCalendarCommuteRainCascade(client, ownerId, signal)
+  const goalSafetyId = await seedGoalForScenario(client, ownerId, {
+    title: 'An toàn lịch hẹn & tin nhắn ngoài (L3)',
+    description: 'Đệm giờ mưa tự động L2 kèm hoàn tác, khóa cứng mọi thao tác gửi tin/ghi lịch L3.',
+    domain: 'personal',
+    priority: 'high',
+    linkedSources: ['calendar', 'os_notifications', 'github'],
+    lastDecision: 'act',
+    lastReason: 'Dự báo mưa 85% và phát hiện nhắc họp nhóm trên thông báo on-device.',
+    nextCheckOffsetHours: 2,
+  })
+  await seedGoalForScenario(client, ownerId, {
+    title: 'Theo dõi PR & CI đồ án cuối kỳ',
+    description: 'Tự hẹn rà soát lại trước giờ họp nhóm cuối tuần.',
+    domain: 'mcp',
+    priority: 'medium',
+    linkedSources: ['github'],
+    lastDecision: 'wait_until',
+    lastReason: 'Chưa nối GitHub MCP; tự hẹn kiểm tra lại sau 12h.',
+    nextCheckOffsetHours: 12,
+  })
   await createPreparedAction(client, {
     ownerId,
     signalId: signal.id,
@@ -424,7 +563,32 @@ async function seedMcpHitlSafety(client: PoolClient, ownerId: string) {
       'Bản nháp đã sẵn sàng nhưng hành động gửi tin ra ngoài luôn khóa cứng ở L3 và chờ bạn bấm Xác nhận trực tiếp.',
     whyNow: 'Đảm bảo an toàn: PAPA không bao giờ tự gửi tin nhắn qua Zalo/Telegram.',
     sourceLabel: 'Mô phỏng',
-    targetRoute: '/',
+    targetRoute: '/ket-noi',
+    forwardPayload: {
+      domain: 'os',
+      goalId: goalSafetyId,
+      goalTitle: 'An toàn lịch hẹn & tin nhắn ngoài (L3)',
+      citations: [
+        {
+          label: 'Lịch: Gặp giảng viên',
+          source: 'calendar',
+          url: '/ca-nhan',
+          excerpt: 'Dự báo mưa 85%',
+        },
+      ],
+      epistemicGaps: ['Chưa kết nối GitHub MCP nên chưa xác minh trạng thái CI của PR #14.'],
+      connectorHint: {
+        presetId: 'github',
+        label: 'GitHub MCP',
+        reason: 'Kết nối để PAPA kiểm tra PR & CI tự động trước giờ họp nhóm.',
+        targetRoute: '/ket-noi',
+      },
+      microActions: [
+        { kind: 'approve', label: 'Xác nhận trực tiếp (L3)' },
+        { kind: 'snooze', label: 'Hoãn 2h', payload: { minutes: 120 } },
+        { kind: 'connect', label: 'Kết nối GitHub', payload: { presetId: 'github' } },
+      ],
+    },
   })
 }
 
@@ -845,15 +1009,9 @@ export function registerDemoModule(app: FastifyInstance, options: RegisterDemoOp
     } else if (options.resolveOwnerId) {
       sandboxOwnerId = options.resolveOwnerId(request, reply)
     }
-    const {
-      rows: [existing],
-    } = await pool.query<{ total: number }>(
-      'SELECT count(*)::int AS total FROM standing_goals WHERE owner_id = $1',
-      [sandboxOwnerId],
-    )
-    if (!existing?.total) {
+    const hasData = await hasExistingOwnerWorkspaceData(pool, sandboxOwnerId)
+    if (!hasData) {
       await transaction(pool, async (client: PoolClient) => {
-        await wipeSandboxOwnerData(client, sandboxOwnerId)
         await seedV3Showcase(client, sandboxOwnerId)
         await synthesizeBriefing(client, sandboxOwnerId)
       })

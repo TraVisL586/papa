@@ -289,7 +289,9 @@ export function registerProactiveModule(app: FastifyInstance, options: RegisterP
         .send({ code: 'invalid-request', error: 'Thời gian tạm hoãn không hợp lệ.' })
     }
     try {
-      const result = await snoozeAction(pool, ownerId, params.data.id, body.data)
+      const idempotencyHeader = request.headers['idempotency-key']
+      const idempotencyKey = typeof idempotencyHeader === 'string' ? idempotencyHeader.trim() : null
+      const result = await snoozeAction(pool, ownerId, params.data.id, body.data, idempotencyKey)
       const briefing = await synthesizeBriefing(pool, ownerId)
       await notifyOwnerEvent(pool, ownerId, 'briefing', {
         ambientState: briefing.ambientState,

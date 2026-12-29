@@ -9,7 +9,7 @@
  *   node scripts/benchmarks/run-openrouter-free-benchmark.mjs --bench --models a,b,c
  *   node scripts/benchmarks/run-openrouter-free-benchmark.mjs --all
  *
- * Output defaults outside the repo to the conversation scratch benchmark path.
+ * Output defaults outside the repo under the OS temp directory (override with --out).
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -17,8 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 
-const DEFAULT_OUT =
-  'C:\\Users\\TraVisL\\.gemini\\antigravity\\brain\\3e6cd6b0-6a9e-462e-a97c-000ecfe37c72\\scratch\\benchmarks\\openrouter-free-benchmark.json'
+const DEFAULT_OUT = path.join(os.tmpdir(), 'papa-benchmarks', 'openrouter-free-benchmark.json')
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1'
 const NOW_ISO = '2026-12-29T22:30:00+07:00'
 

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import pg from 'pg'
 import { runMigrations } from '../migrations/migrate.mjs'
 import { buildApp } from '../dist/backend/app.js'
 import { L3_HARD_LOCKED_ACTIONS } from '../dist/shared/proactive.js'
-import { unsealOwnerSecret } from '../dist/backend/modules/byok/crypto.js'
+import { redactSecrets, unsealOwnerSecret } from '../dist/backend/modules/byok/crypto.js'
+import { createOpenRouterFreeNoReasoningFetch } from '../dist/backend/modules/byok/providers.js'
 import {
   createPreparedAction,
   undoAction,
@@ -13,7 +14,13 @@ import {
 } from '../dist/backend/modules/proactive/autonomy.js'
 import { ingestOsNotifications } from '../dist/backend/modules/proactive/os-notifications.js'
 import { formatOutboundMessage } from '../dist/backend/modules/proactive/outbound-delivery.js'
+import { processSignal } from '../dist/backend/modules/proactive/ripple-engine.js'
+import { emitLifeSignal } from '../dist/backend/modules/proactive/signal-bus.js'
 import { buildEvidenceDigest } from '../dist/backend/modules/proactive/synthesizer.js'
+import {
+  normalizeLlmWorthActingDecision,
+  sanitizeJudgeCitations,
+} from '../dist/backend/modules/proactive/triage-judge.js'
 
 const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5436/papa'
 
@@ -266,7 +273,7 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   const snoozeRes = await app.inject({
     method: 'POST',
     url: `/api/actions/${actBody.action.id}/snooze`,
-    headers: { cookie: cookieA },
+    headers: { cookie: cookieA, 'idempotency-key': 'snooze-idem-1' },
     payload: { minutes: 180, reason: 'Xem lại sau cuộc họp nhóm' },
   })
   assert.equal(snoozeRes.statusCode, 200, snoozeRes.body)
@@ -280,6 +287,17 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   )
   assert.equal(goalAfterSnooze.last_decision, 'wait_until')
   assert.equal(goalAfterSnooze.next_check_at.toISOString(), snoozed.waitUntilIso)
+
+  // Replay with same Idempotency-Key returns same waitUntilIso without advancing
+  const snoozeReplay = await app.inject({
+    method: 'POST',
+    url: `/api/actions/${actBody.action.id}/snooze`,
+    headers: { cookie: cookieA, 'idempotency-key': 'snooze-idem-1' },
+    payload: { minutes: 600, reason: 'Duplicate replay' },
+  })
+  assert.equal(snoozeReplay.statusCode, 200, snoozeReplay.body)
+  assert.equal(snoozeReplay.json().waitUntilIso, snoozed.waitUntilIso)
+  assert.equal(snoozeReplay.json().idempotent, true)
 
   // Delete Owner B goal cleanly
   const delGoalB = await app.inject({
@@ -542,6 +560,152 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
     headers: { cookie: cookieA },
   })
   assert.equal(delCh.statusCode, 200)
+
+  // 6b. Regression: OpenRouter :free fetch wrapper injects reasoning: { enabled: false }
+  let capturedOpenRouterBody = null
+  let capturedNonJsonBody = null
+  const wrappedFetch = createOpenRouterFreeNoReasoningFetch(async (_url, init) => {
+    if (typeof init?.body === 'string' && init.body.startsWith('{')) {
+      capturedOpenRouterBody = JSON.parse(init.body)
+    } else {
+      capturedNonJsonBody = init?.body ?? null
+    }
+    return new Response('{}', { status: 200 })
+  })
+  await wrappedFetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    body: JSON.stringify({ model: 'nvidia/nemotron-3.5-super-vl:free', messages: [] }),
+  })
+  assert.deepEqual(capturedOpenRouterBody?.reasoning, { enabled: false })
+  await wrappedFetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    body: 'not-json',
+  })
+  assert.equal(capturedNonJsonBody, 'not-json')
+
+  // 6c. Regression: Webhook delivery signs X-PAPA-Signature-256 without plaintext secret headers
+  const hmacSecret = ['whsec', 'hmac', 'sig', 'check+abc/123'].join('-')
+  const createHmacCh = await app.inject({
+    method: 'POST',
+    url: '/api/outbound/channels',
+    headers: { cookie: cookieA },
+    payload: {
+      kind: 'webhook',
+      label: 'HMAC Signed Hook',
+      endpointUrl: 'https://93.184.216.34/papa-v3-hook',
+      secret: hmacSecret,
+      minSeverity: 'attention',
+    },
+  })
+  assert.equal(createHmacCh.statusCode, 201, createHmacCh.body)
+  const hmacChId = createHmacCh.json().channel.id
+  const origFetch = globalThis.fetch
+  let capturedHookHeaders = null
+  let capturedHookBody = ''
+  globalThis.fetch = async (url, init) => {
+    capturedHookHeaders = new Headers(init?.headers)
+    capturedHookBody = typeof init?.body === 'string' ? init.body : ''
+    assert.ok(String(url).startsWith('https://93.184.216.34/'))
+    return new Response('ok', { status: 200 })
+  }
+  try {
+    const testHook = await app.inject({
+      method: 'POST',
+      url: `/api/outbound/channels/${hmacChId}/test`,
+      headers: { cookie: cookieA },
+    })
+    assert.equal(testHook.statusCode, 200, testHook.body)
+    assert.equal(testHook.json().ok, true)
+  } finally {
+    globalThis.fetch = origFetch
+  }
+  const expectedSig = `sha256=${createHmac('sha256', hmacSecret).update(capturedHookBody).digest('hex')}`
+  assert.equal(capturedHookHeaders.get('x-papa-signature-256'), expectedSig)
+  assert.equal(capturedHookHeaders.get('authorization'), null)
+  assert.equal(capturedHookHeaders.get('x-papa-secret'), null)
+  await app.inject({
+    method: 'DELETE',
+    url: `/api/outbound/channels/${hmacChId}`,
+    headers: { cookie: cookieA },
+  })
+
+  // 6d. Regression: Telegram error redaction scrubs encoded secret and /bot.../ token paths
+  const tgToken = ['1234567890', 'AAFakeTokenValue_1234567890123456789'].join(':')
+  const tgEncoded = encodeURIComponent(tgToken)
+  const scrubbed = redactSecrets(
+    `POST https://api.telegram.org/bot${tgEncoded}/sendMessage failed with ${tgToken}`,
+    [tgToken, tgEncoded],
+  )
+  assert.ok(!scrubbed.includes(tgToken), 'raw Telegram token must be scrubbed')
+  assert.ok(!scrubbed.includes(tgEncoded), 'encoded Telegram token must be scrubbed')
+  assert.ok(!/\/bot1234567890/.test(scrubbed), '/bot<token> path must be scrubbed')
+
+  // 6e. Regression: triage-judge clamps LLM L2/L0 -> L1 and drops untrusted citation URLs
+  const sanitizedCites = sanitizeJudgeCitations(
+    [
+      { label: 'Internal', source: 'study_ics', url: '/hoc-tap' },
+      { label: 'DigestURL', source: 'calendar', url: 'https://calendar.google.com/event/1' },
+      { label: 'Evil', source: 'os_notifications', url: 'https://evil.example/phish' },
+      { label: 'ProtoRel', source: 'os_notifications', url: '//evil.example/phish' },
+    ],
+    [{ label: 'Allowed', source: 'calendar', url: 'https://calendar.google.com/event/1' }],
+  )
+  assert.equal(sanitizedCites[0].url, '/hoc-tap')
+  assert.equal(sanitizedCites[1].url, 'https://calendar.google.com/event/1')
+  assert.equal(sanitizedCites[2].url, null)
+  assert.equal(sanitizedCites[3].url, null)
+
+  const clampedL2 = normalizeLlmWorthActingDecision(
+    {
+      decision: 'act',
+      reason: 'Attempted L2 self-promotion',
+      tier: 'L2',
+      actionClass: 'goal_proactive_suggestion',
+      citations: [{ label: 'Phish', source: 'study_ics', url: 'https://evil.example/x' }],
+    },
+    [],
+    'openrouter/nvidia/nemotron-3.5-super-vl:free',
+  )
+  assert.equal(clampedL2.tier, 'L1')
+  assert.equal(clampedL2.citations[0].url, null)
+
+  const clampedL0 = normalizeLlmWorthActingDecision(
+    {
+      decision: 'act',
+      reason: 'Attempted L0 downgrade',
+      tier: 'L0',
+      actionClass: 'goal_proactive_suggestion',
+    },
+    [],
+    'openrouter/nvidia/nemotron-3.5-super-vl:free',
+  )
+  assert.equal(clampedL0.tier, 'L1')
+
+  // 6f. Regression: processSignal writes a single attention log row (no duplicate .outbound)
+  const { signal: rippleSig } = await emitLifeSignal(
+    pool,
+    {
+      ownerId: goalA.ownerId,
+      domain: 'study',
+      signalType: 'study.deadline_upcoming',
+      severity: 'attention',
+      dedupeKey: `study-dedupe-${randomUUID()}`,
+      payload: {
+        courseName: 'CS329',
+        title: 'Gate Dedup Test',
+        dueAt: new Date(Date.now() + 10 * 3_600_000).toISOString(),
+        hoursLeft: 10,
+      },
+    },
+    { skipEnqueue: true },
+  )
+  await processSignal(pool, rippleSig.id, goalA.ownerId)
+  const { rows: gateRows } = await pool.query(
+    `SELECT signal_type FROM proactive_attention_log WHERE owner_id = $1 AND signal_id = $2::uuid`,
+    [goalA.ownerId, rippleSig.id],
+  )
+  assert.equal(gateRows.length, 1, `expected 1 attention log row, got ${gateRows.length}`)
+  assert.equal(gateRows[0].signal_type, 'study.deadline_upcoming')
 
   // 7. L3 hard-lock enforcement preserved across policy & approve APIs
   for (const cls of [...L3_HARD_LOCKED_ACTIONS, 'mcp_l3:zalo:send_message']) {

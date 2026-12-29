@@ -369,11 +369,19 @@ type ActionLedgerRow = {
   updated_at: Date
 }
 
-export function buildReceiptForAction(row: ActionLedgerRow): ActionReceipt | null {
+export function buildReceiptForAction(
+  row: ActionLedgerRow,
+  now = new Date(),
+): ActionReceipt | null {
   if (row.status !== 'applied') return null
   const fp =
     row.forward_payload && typeof row.forward_payload === 'object' ? row.forward_payload : {}
   const up = row.undo_payload && typeof row.undo_payload === 'object' ? row.undo_payload : {}
+  const isL3 = row.tier === 'L3' || isHardLockedAction(row.action_class)
+  const canUndo =
+    !isL3 &&
+    Boolean(row.undo_payload) &&
+    (!row.undo_expires_at || row.undo_expires_at.getTime() > now.getTime())
   const rawReceipt = ActionReceiptSchema.safeParse(fp.receipt ?? up.receipt)
   if (rawReceipt.success) return rawReceipt.data
 
@@ -383,6 +391,14 @@ export function buildReceiptForAction(row: ActionLedgerRow): ActionReceipt | nul
         .slice(0, 3)
         .map((label) => ({ label }))
     : []
+
+  const undoLine = isL3
+    ? 'Xác nhận trực tiếp L3 (không hoàn tác tự động)'
+    : canUndo
+      ? 'Có thể hoàn tác trong 24 giờ'
+      : row.undo_payload && row.undo_expires_at && row.undo_expires_at.getTime() <= now.getTime()
+        ? 'Cửa sổ hoàn tác 24 giờ đã hết'
+        : 'Không có dữ liệu hoàn tác tự động'
 
   const lines =
     summaryLines.length > 0
@@ -395,12 +411,7 @@ export function buildReceiptForAction(row: ActionLedgerRow): ActionReceipt | nul
             label: `Nguồn: ${row.source_label}${row.target_route ? ' · Mở trang chi tiết' : ''}`,
             url: row.target_route ?? null,
           },
-          {
-            label:
-              row.tier === 'L3'
-                ? 'Xác nhận trực tiếp L3 (không hoàn tác tự động)'
-                : 'Có thể hoàn tác trong 24 giờ',
-          },
+          { label: undoLine },
         ]
 
   return {
@@ -443,7 +454,7 @@ export function mapActionRow(row: ActionLedgerRow, now = new Date()): ActionLedg
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     canUndo,
-    receipt: buildReceiptForAction(row),
+    receipt: buildReceiptForAction(row, now),
   }
 }
 
@@ -1420,7 +1431,8 @@ export async function snoozeAction(
   ownerId: string,
   id: string,
   rawOpts: { waitUntilIso?: string; minutes?: number; reason?: string } = {},
-): Promise<{ action: ActionLedgerItem; waitUntilIso: string }> {
+  idempotencyKey?: string | null,
+): Promise<{ action: ActionLedgerItem; waitUntilIso: string; idempotent?: boolean }> {
   const parsed = ActionSnoozeRequestSchema.safeParse(rawOpts)
   if (!parsed.success) {
     throw new AutonomyError(400, 'invalid-snooze', 'Thời gian nhắc lại không hợp lệ.')
@@ -1436,6 +1448,7 @@ export async function snoozeAction(
     )
   }
   const waitUntilIso = new Date(waitUntilMs).toISOString()
+  const cleanKey = idempotencyKey?.trim().slice(0, 128) || null
 
   return transaction(pool, async (client: PoolClient) => {
     const {
@@ -1452,6 +1465,19 @@ export async function snoozeAction(
     if (!row) {
       throw new AutonomyError(404, 'action-not-found', 'Không tìm thấy đề xuất hành động.')
     }
+    const existingFp =
+      row.forward_payload && typeof row.forward_payload === 'object' ? row.forward_payload : {}
+    if (
+      cleanKey &&
+      existingFp.snoozeIdempotencyKey === cleanKey &&
+      typeof existingFp.snoozedUntil === 'string'
+    ) {
+      return {
+        action: mapActionRow(row),
+        waitUntilIso: existingFp.snoozedUntil,
+        idempotent: true,
+      }
+    }
     if (row.status !== 'prepared') {
       throw new AutonomyError(
         409,
@@ -1461,8 +1487,9 @@ export async function snoozeAction(
     }
 
     const nextForward = {
-      ...(row.forward_payload ?? {}),
+      ...existingFp,
       snoozedUntil: waitUntilIso,
+      ...(cleanKey ? { snoozeIdempotencyKey: cleanKey } : {}),
       ...(parsed.data.reason ? { snoozeReason: parsed.data.reason } : {}),
     }
 
@@ -1472,17 +1499,21 @@ export async function snoozeAction(
       `UPDATE proactive_action_ledger
        SET forward_payload = $3::jsonb,
            updated_at = now()
-       WHERE id = $1::uuid AND owner_id = $2
+       WHERE id = $1::uuid AND owner_id = $2 AND status = 'prepared'
        RETURNING id, owner_id, signal_id, action_class, tier, status, risk_level, title, summary,
          why_now, source_label, target_route, forward_payload, undo_payload, undo_expires_at,
          executed_at, undone_at, created_at, updated_at`,
       [id, ownerId, JSON.stringify(nextForward)],
     )
+    if (!updated) {
+      throw new AutonomyError(
+        409,
+        'action-stale',
+        'Đề xuất đã thay đổi trạng thái trước khi tạm hoãn.',
+      )
+    }
 
-    const goalId =
-      row.forward_payload && typeof row.forward_payload.goalId === 'string'
-        ? row.forward_payload.goalId
-        : null
+    const goalId = typeof existingFp.goalId === 'string' ? existingFp.goalId : null
     if (isUuid(goalId)) {
       const {
         rows: [hasGoals],
@@ -1514,6 +1545,6 @@ export async function snoozeAction(
       payload: { status: action.status, snoozedUntil: waitUntilIso },
     })
 
-    return { action, waitUntilIso }
+    return { action, waitUntilIso, idempotent: false }
   })
 }

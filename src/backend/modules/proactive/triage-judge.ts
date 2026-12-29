@@ -301,7 +301,44 @@ function enforceL3Safety(decision: WorthActingDecision): WorthActingDecision {
       ],
     }
   }
-  return decision
+  // Never permit an LLM judge to promote a suggestion to L2 (auto_with_undo) or L0.
+  return {
+    ...decision,
+    tier: 'L1',
+  }
+}
+
+export function sanitizeJudgeCitations(
+  citations: WorthActingDecision['citations'],
+  allowedCitations: WorthActingDecision['citations'],
+): WorthActingDecision['citations'] {
+  const allowedUrls = new Set(
+    allowedCitations.map((c) => c.url?.trim()).filter((u): u is string => Boolean(u)),
+  )
+  return citations.map((c) => {
+    const rawUrl = c.url?.trim() ?? ''
+    if (!rawUrl) return { ...c, url: null }
+    const isSafeInternal = /^\/(?!\/)/.test(rawUrl)
+    const isFromDigest = allowedUrls.has(rawUrl)
+    return { ...c, url: isSafeInternal || isFromDigest ? rawUrl : null }
+  })
+}
+
+export function normalizeLlmWorthActingDecision(
+  raw: Record<string, unknown>,
+  digestCitations: WorthActingDecision['citations'],
+  usedModel: string,
+): WorthActingDecision {
+  const parsed = WorthActingDecisionSchema.parse({
+    ...raw,
+    usedModel,
+    fallbackUsed: false,
+  })
+  const safe = enforceL3Safety(parsed)
+  return {
+    ...safe,
+    citations: sanitizeJudgeCitations(safe.citations, digestCitations),
+  }
 }
 
 export async function evaluateWorthActingOn(
@@ -412,15 +449,10 @@ export async function evaluateWorthActingOn(
   ].join('\n')
 
   try {
-    const providerOptions =
-      resolved.provider === 'openrouter' && resolved.modelId.endsWith(':free')
-        ? { openai: { reasoning: { enabled: false } } }
-        : undefined
     const result = await generateText({
       model: resolved.model,
       prompt,
       maxRetries: 0,
-      ...(providerOptions ? { providerOptions } : {}),
       abortSignal: AbortSignal.timeout(15_000),
     })
     const jsonText = extractFirstJsonObject(result.text)
@@ -428,15 +460,16 @@ export async function evaluateWorthActingOn(
       throw new Error('Model returned no JSON object')
     }
     const raw = JSON.parse(jsonText) as Record<string, unknown>
-    const parsed = WorthActingDecisionSchema.safeParse({
-      ...raw,
-      usedModel: `${resolved.provider}/${resolved.modelId}`,
-      fallbackUsed: false,
-    })
-    if (!parsed.success) {
-      throw new Error(parsed.error.issues[0]?.message ?? 'Invalid judge JSON')
+    let safeDecision: WorthActingDecision
+    try {
+      safeDecision = normalizeLlmWorthActingDecision(
+        raw,
+        digest.citationsAvailable,
+        `${resolved.provider}/${resolved.modelId}`,
+      )
+    } catch (parseErr) {
+      throw new Error(parseErr instanceof Error ? parseErr.message : 'Invalid judge JSON')
     }
-    const safeDecision = enforceL3Safety(parsed.data)
     if (safeDecision.decision === 'act' && safeDecision.microActions.length === 0) {
       safeDecision.microActions = defaultMicroActions({
         connectorHint: safeDecision.connectorHint ?? null,

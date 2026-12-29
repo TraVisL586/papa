@@ -75,7 +75,7 @@ export async function runStudyDeadlineRipple(
   db: DbQueryable,
   ownerId: string,
   signal: Pick<LifeSignal, 'id' | 'signalType' | 'payload'>,
-): Promise<{ action: ActionLedgerItem | null }> {
+): Promise<{ action: ActionLedgerItem | null; gateAllowed: boolean }> {
   const payload = signal.payload ?? {}
   const title =
     typeof payload.title === 'string' && payload.title.trim()
@@ -93,7 +93,7 @@ export async function runStudyDeadlineRipple(
   const freeSlot = await findNextFreeCalendarWindow(db, ownerId, dueAt)
   const severity = hoursLeft <= 6 ? 'urgent' : 'attention'
 
-  await evaluateAttentionGate(db, ownerId, {
+  const gate = await evaluateAttentionGate(db, ownerId, {
     signalId: signal.id,
     signalType: signal.signalType,
     domain: 'study',
@@ -128,19 +128,27 @@ export async function runStudyDeadlineRipple(
       freeSlot,
     },
   })
-  return { action }
+  return { action, gateAllowed: gate.allowed }
 }
 
 export async function runExpenseBudgetRipple(
   db: DbQueryable,
   ownerId: string,
   signal: Pick<LifeSignal, 'id' | 'signalType' | 'payload'>,
-): Promise<{ action: ActionLedgerItem | null }> {
+): Promise<{ action: ActionLedgerItem | null; gateAllowed: boolean }> {
   const payload = signal.payload ?? {}
   if (signal.signalType === 'bill.due_soon') {
     const label = typeof payload.label === 'string' ? payload.label : 'Hóa đơn định kỳ'
     const amountVnd = readNumber(payload.amountVnd) ?? 0
     const dueDate = typeof payload.dueDate === 'string' ? payload.dueDate : ''
+    const gate = await evaluateAttentionGate(db, ownerId, {
+      signalId: signal.id,
+      signalType: signal.signalType,
+      domain: 'finance',
+      severity: 'attention',
+      actionClass: 'bill_reminder',
+      title: `Sắp đến hạn: ${label}`,
+    })
     const action = await createPreparedAction(db, {
       ownerId,
       signalId: signal.id,
@@ -161,7 +169,7 @@ export async function runExpenseBudgetRipple(
         dueDate,
       },
     })
-    return { action }
+    return { action, gateAllowed: gate.allowed }
   }
 
   const summary = await computeExpenseSummary(db, ownerId)
@@ -172,11 +180,11 @@ export async function runExpenseBudgetRipple(
   const budgetLimitVnd = readNumber(payload.budgetLimitVnd) ?? summary.budgetLimitVnd
 
   if (pct === null || pct < 80) {
-    return { action: null }
+    return { action: null, gateAllowed: false }
   }
 
   const severity = pct >= 100 ? 'urgent' : 'attention'
-  await evaluateAttentionGate(db, ownerId, {
+  const gate = await evaluateAttentionGate(db, ownerId, {
     signalId: signal.id,
     signalType: signal.signalType,
     domain: 'finance',
@@ -206,14 +214,14 @@ export async function runExpenseBudgetRipple(
       utilizationPct: pct,
     },
   })
-  return { action }
+  return { action, gateAllowed: gate.allowed }
 }
 
 export async function runCalendarCommuteRainCascade(
   db: DbQueryable,
   ownerId: string,
   signal: Pick<LifeSignal, 'id' | 'signalType' | 'payload'>,
-): Promise<{ actions: ActionLedgerItem[] }> {
+): Promise<{ actions: ActionLedgerItem[]; gateAllowed: boolean }> {
   const payload = signal.payload ?? {}
   const rainLikely = payload.rainLikely === true
   const tightGapMinutes = readNumber(payload.tightGapMinutes)
@@ -379,14 +387,26 @@ export async function runCalendarCommuteRainCascade(
     actions.push(l3Action)
   }
 
-  return { actions }
+  let gateAllowed = false
+  if (actions.length > 0) {
+    const gate = await evaluateAttentionGate(db, ownerId, {
+      signalId: signal.id,
+      signalType: signal.signalType,
+      domain: 'personal',
+      severity: rainLikely ? 'urgent' : 'attention',
+      actionClass: actions[0].actionClass,
+      title: actions[0].title,
+    })
+    gateAllowed = gate.allowed
+  }
+  return { actions, gateAllowed }
 }
 
 export async function runWatcherTriggeredRipple(
   db: DbQueryable,
   ownerId: string,
   signal: Pick<LifeSignal, 'id' | 'signalType' | 'payload'>,
-): Promise<{ action: ActionLedgerItem | null }> {
+): Promise<{ action: ActionLedgerItem | null; gateAllowed: boolean }> {
   const payload = signal.payload ?? {}
   const watcherName =
     typeof payload.watcherName === 'string' && payload.watcherName.trim()
@@ -406,7 +426,7 @@ export async function runWatcherTriggeredRipple(
           ? '/ca-nhan'
           : '/hoat-dong-nen'
 
-  await evaluateAttentionGate(db, ownerId, {
+  const gate = await evaluateAttentionGate(db, ownerId, {
     signalId: signal.id,
     signalType: signal.signalType,
     domain: sourceKind === 'study_ics' ? 'study' : sourceKind === 'expenses' ? 'finance' : 'system',
@@ -434,7 +454,7 @@ export async function runWatcherTriggeredRipple(
       sourceKind,
     },
   })
-  return { action }
+  return { action, gateAllowed: gate.allowed }
 }
 
 async function isAiMemoryEnabledForOwner(db: DbQueryable, ownerId: string): Promise<boolean> {
@@ -583,12 +603,15 @@ export async function processSignal(
 
   const st = signal.signalType
   const createdActions: ActionLedgerItem[] = []
+  let gateAllowed = false
   if (st === 'study.deadline_upcoming') {
     const res = await runStudyDeadlineRipple(db, ownerId, signal)
     if (res.action) createdActions.push(res.action)
+    gateAllowed = res.gateAllowed
   } else if (st === 'expense.budget_threshold' || st === 'bill.due_soon') {
     const res = await runExpenseBudgetRipple(db, ownerId, signal)
     if (res.action) createdActions.push(res.action)
+    gateAllowed = res.gateAllowed
   } else if (
     st === 'calendar.updated' ||
     st === 'calendar.event_updated' ||
@@ -598,9 +621,11 @@ export async function processSignal(
   ) {
     const res = await runCalendarCommuteRainCascade(db, ownerId, signal)
     createdActions.push(...res.actions)
+    gateAllowed = res.gateAllowed
   } else if (st === 'watcher.triggered') {
     const res = await runWatcherTriggeredRipple(db, ownerId, signal)
     if (res.action) createdActions.push(res.action)
+    gateAllowed = res.gateAllowed
   } else if (st === 'memory.preference_updated' || st === 'memory.learned') {
     const res = await runMemoryCascade(db, ownerId, signal)
     if (res.action) createdActions.push(res.action)
@@ -622,25 +647,14 @@ export async function processSignal(
     payload: { pendingDecisions: briefing.pulse.pendingDecisions },
   })
 
-  if (isPool(db) && createdActions.length > 0 && st !== 'memory.disabled') {
+  if (isPool(db) && gateAllowed && createdActions.length > 0 && st !== 'memory.disabled') {
     const topAction = createdActions[0]
-    const gate = await evaluateAttentionGate(db, ownerId, {
-      signalId: signal.id,
-      signalType: `${st}.outbound`,
-      domain: signal.domain,
-      severity: signal.severity,
-      actionClass: topAction.actionClass,
+    await dispatchOutboundAlerts(db, ownerId, {
       title: topAction.title,
-      skipNotify: true,
-    }).catch(() => ({ allowed: false }))
-    if (gate.allowed) {
-      await dispatchOutboundAlerts(db, ownerId, {
-        title: topAction.title,
-        summary: topAction.summary,
-        severity: signal.severity,
-        deepLink: topAction.targetRoute ?? '/',
-      }).catch(() => {})
-    }
+      summary: topAction.summary,
+      severity: signal.severity,
+      deepLink: topAction.targetRoute ?? '/',
+    }).catch(() => {})
   }
 
   return { processed: true, briefing }

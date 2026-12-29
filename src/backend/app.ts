@@ -140,7 +140,7 @@ export function buildApp(options: BuildAppOptions = {}) {
 
   registerUnifiedHomeChat(app, guest, pool, { boss })
 
-  app.get('/api/health', async () => ({ status: 'ok', version: '2.0.0' }))
+  app.get('/api/health', async () => ({ status: 'ok', version: '3.0.0' }))
   app.get('/favicon.ico', async (_request, reply) => {
     reply.header('Cache-Control', 'public, max-age=86400')
     return reply.type('image/x-icon').sendFile('favicon.ico')
