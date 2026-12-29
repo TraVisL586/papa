@@ -5,7 +5,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import path from 'node:path'
 import type { Pool } from 'pg'
 import { redactSecrets, unsealOwnerSecret } from '../byok/crypto.ts'
-import { ByokError, validateSafeEndpointUrl } from '../byok/providers.ts'
+import { ByokError, assertSafeResolvedHost, validateSafeEndpointUrl } from '../byok/providers.ts'
 import type { McpTransport } from './presets.ts'
 import { classifyMcpToolRisk, extractToolTags } from './risk.ts'
 
@@ -157,6 +157,7 @@ async function openMcpClient(server: McpServerRow): Promise<{
   let endpoint: string
   try {
     endpoint = validateSafeEndpointUrl(server.endpoint_url ?? '')
+    await assertSafeResolvedHost(endpoint)
   } catch (err) {
     if (err instanceof ByokError) {
       throw new McpHubError(err.statusCode, err.code, err.message)

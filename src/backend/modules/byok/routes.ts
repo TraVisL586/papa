@@ -9,6 +9,7 @@ import {
   CreateByokProviderSchema,
   PROVIDER_CATALOG,
   UpdateByokProviderSchema,
+  defaultAllowLoopback,
   hasEnvModelFallback,
   prepareSecretForStorage,
   toPublicProvider,
@@ -83,7 +84,9 @@ export function registerByokModule(
     try {
       if (input.baseUrl?.trim()) {
         safeBaseUrl = validateSafeEndpointUrl(input.baseUrl, {
-          allowLoopback: input.provider === 'ollama' || input.provider === 'openai_compatible',
+          allowLoopback:
+            (input.provider === 'ollama' || input.provider === 'openai_compatible') &&
+            defaultAllowLoopback(),
         })
       } else if (input.provider === 'openai_compatible') {
         throw new ByokError(

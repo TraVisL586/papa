@@ -193,7 +193,7 @@ export function registerMcpHubModule(
         if (!input.endpointUrl?.trim()) {
           throw new McpHubError(400, 'missing-endpoint', 'Cần nhập URL cho MCP HTTP/SSE.')
         }
-        endpointUrl = validateSafeEndpointUrl(input.endpointUrl, { allowLoopback: true })
+        endpointUrl = validateSafeEndpointUrl(input.endpointUrl)
       }
     } catch (error) {
       return sendHubError(reply, error)
@@ -269,9 +269,7 @@ export function registerMcpHubModule(
       if (existing.transport === 'stdio' && input.command !== undefined) {
         nextCommand = input.command ? validateStdioCommand(input.command) : null
       } else if (existing.transport !== 'stdio' && input.endpointUrl !== undefined) {
-        nextEndpoint = input.endpointUrl
-          ? validateSafeEndpointUrl(input.endpointUrl, { allowLoopback: true })
-          : null
+        nextEndpoint = input.endpointUrl ? validateSafeEndpointUrl(input.endpointUrl) : null
       }
     } catch (error) {
       return sendHubError(reply, error)

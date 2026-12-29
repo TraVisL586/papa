@@ -1303,6 +1303,15 @@ export async function batchApproveActions(
       )
     }
 
+    const forbiddenMcp = rows.find((row) => isMcpActionClass(row.action_class))
+    if (forbiddenMcp) {
+      throw new AutonomyError(
+        400,
+        'mcp-batch-forbidden',
+        `Không thể duyệt theo lô hành động MCP "${forbiddenMcp.title}"; hãy duyệt từng mục để tránh giữ khóa DB khi gọi công cụ ngoài.`,
+      )
+    }
+
     const invalidStatus = rows.find((row) => row.status !== 'prepared' && row.status !== 'applied')
     if (invalidStatus) {
       throw new AutonomyError(

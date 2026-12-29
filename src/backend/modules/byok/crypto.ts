@@ -51,6 +51,9 @@ export function maskSecret(raw: string | null | undefined): string | null {
   return `••••${trimmed.slice(-4)}`
 }
 
+const SECRET_PATTERN =
+  /\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{12,})\b/g
+
 export function redactSecrets(
   text: string,
   secrets: readonly (string | null | undefined)[],
@@ -61,5 +64,5 @@ export function redactSecrets(
       out = out.split(secret.trim()).join('[REDACTED]')
     }
   }
-  return out
+  return out.replace(SECRET_PATTERN, '[REDACTED]')
 }
