@@ -1,0 +1,344 @@
+/* PA1 Atelier Ivory & Living Emerald — Design System Tokens */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Core Surfaces */
+  --bg: #f7f5f0;
+  --surface: #efece4;
+  --card: #ffffff;
+  --card-elevated: #ffffff;
+  --border: #d9d4c8;
+  --border-strong: #c2bbb0;
+
+  /* Inks */
+  --ink-primary: #161a18;
+  --ink-muted: #555e59;
+  --ink-subtle: #5c6560;
+
+  /* Brand & Semantic Palette */
+  --primary: #0e6b52;
+  --primary-hover: #0a5440;
+  --primary-soft: #e3f1ec;
+  --primary-border: #a7d1c3;
+  --on-primary: #ffffff;
+
+  --accent: #9a4406;
+  --accent-hover: #7c3504;
+  --accent-soft: #fef5e7;
+  --accent-border: #ebcfa8;
+  --on-accent: #ffffff;
+
+  --success: #0e6b52;
+  --success-soft: #e3f1ec;
+  --success-border: #a7d1c3;
+
+  --warn: #9a4a05;
+  --warn-soft: #fef3dc;
+  --warn-border: #e7c98f;
+
+  --danger: #b91c1c;
+  --danger-hover: #991b1b;
+  --danger-soft: #fdecec;
+  --danger-border: #e9b4b4;
+  --on-danger: #ffffff;
+
+  --info: #1d4e68;
+  --info-soft: #e6f0f5;
+  --info-border: #b3cfde;
+
+  /* Domain Tints (harmonious mineral tones — zero pink/magenta) */
+  --domain-finance: #0e6b52;
+  --domain-finance-soft: #e3f1ec;
+  --domain-shopping: #b45309;
+  --domain-shopping-soft: #fdefde;
+  --domain-personal: #335c67;
+  --domain-personal-soft: #e6eff1;
+  --domain-workshop: #475569;
+  --domain-workshop-soft: #eef2f6;
+
+  /* Typography */
+  --font-display: 'Newsreader Variable', 'Newsreader', Georgia, serif;
+  --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Spacing Scale (4px / 8px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Radii */
+  --radius-card: 18px;
+  --radius-inner: 12px;
+  --radius-control: 10px;
+  --radius-pill: 9999px;
+
+  /* Tactile Paper Elevation */
+  --shadow-card: 0 1px 2px rgba(22, 26, 24, 0.05), 0 6px 20px rgba(22, 26, 24, 0.04);
+  --shadow-pop: 0 12px 32px rgba(22, 26, 24, 0.12), 0 2px 6px rgba(22, 26, 24, 0.06);
+  --shadow-none: 0 0 #0000;
+
+  /* Focus Ring */
+  --focus-ring: 0 0 0 3px rgba(14, 107, 82, 0.25);
+
+  /* Compatibility Aliases for Existing Feature Stylesheets */
+  --ds-font: var(--font-sans);
+  --ds-font-serif: var(--font-display);
+  --ds-font-mono: var(--font-mono);
+
+  --ds-accent: var(--primary);
+  --ds-accent-hover: var(--primary-hover);
+  --ds-accent-text: var(--primary);
+  --ds-accent-soft: var(--primary-soft);
+  --ds-accent-border: var(--primary-border);
+  --ds-on-accent: var(--on-primary);
+
+  --ds-ink-primary: var(--ink-primary);
+  --ds-ink-secondary: var(--ink-muted);
+  --ds-ink-muted: var(--ink-muted);
+  --ds-border: var(--border);
+  --ds-border-subtle: var(--border);
+
+  --ds-success: var(--success);
+  --ds-success-bg: var(--success-soft);
+  --ds-success-border: var(--success-border);
+  --ds-warning: var(--warn);
+  --ds-warning-bg: var(--warn-soft);
+  --ds-warning-border: var(--warn-border);
+  --ds-danger: var(--danger);
+  --ds-danger-bg: var(--danger-soft);
+  --ds-danger-border: var(--danger-border);
+  --ds-info: var(--info);
+  --ds-info-bg: var(--info-soft);
+  --ds-info-border: var(--info-border);
+
+  --ds-r-card: var(--radius-card);
+  --ds-r-inner: var(--radius-inner);
+  --ds-r-pill: var(--radius-pill);
+  --ds-focus-ring: var(--focus-ring);
+
+  --surface-paper: var(--card);
+  --surface-subtle: var(--surface);
+  --surface-shadow: var(--shadow-card);
+  --surface-border: var(--border);
+  --surface-header: #f7f5f0;
+  --backdrop-scrim: rgba(16, 19, 18, 0.42);
+  --backdrop-card: rgba(255, 255, 255, 0.96);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-med: 220ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --bg: #101312;
+    --surface: #171b19;
+    --card: #1e2421;
+    --card-elevated: #232a26;
+    --border: #2f3833;
+    --border-strong: #414d46;
+
+    --ink-primary: #f3f1eb;
+    --ink-muted: #a3ada7;
+    --ink-subtle: #8c9690;
+
+    --primary: #34d399;
+    --primary-hover: #6ee7b7;
+    --primary-soft: #102a22;
+    --primary-border: #1e5241;
+    --on-primary: #06281e;
+
+    --accent: #f59e0b;
+    --accent-hover: #fbbf24;
+    --accent-soft: #2e200b;
+    --accent-border: #5c4014;
+    --on-accent: #1f1302;
+
+    --success: #34d399;
+    --success-soft: #102a22;
+    --success-border: #1e5241;
+
+    --warn: #fbbf24;
+    --warn-soft: #2e200b;
+    --warn-border: #5c4014;
+
+    --danger: #f87171;
+    --danger-hover: #fca5a5;
+    --danger-soft: #311414;
+    --danger-border: #612626;
+    --on-danger: #2b0707;
+
+    --info: #7dd3fc;
+    --info-soft: #112430;
+    --info-border: #23475c;
+
+    --domain-finance: #34d399;
+    --domain-finance-soft: #102a22;
+    --domain-shopping: #f59e0b;
+    --domain-shopping-soft: #2e200b;
+    --domain-personal: #67b0c4;
+    --domain-personal-soft: #132830;
+    --domain-workshop: #94a3b8;
+    --domain-workshop-soft: #1e2630;
+
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.25);
+    --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+    --focus-ring: 0 0 0 3px rgba(52, 211, 153, 0.35);
+
+    --surface-header: #101312;
+    --backdrop-scrim: rgba(0, 0, 0, 0.65);
+    --backdrop-card: rgba(30, 36, 33, 0.96);
+  }
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #101312;
+  --surface: #171b19;
+  --card: #1e2421;
+  --card-elevated: #232a26;
+  --border: #2f3833;
+  --border-strong: #414d46;
+
+  --ink-primary: #f3f1eb;
+  --ink-muted: #a3ada7;
+  --ink-subtle: #8c9690;
+
+  --primary: #34d399;
+  --primary-hover: #6ee7b7;
+  --primary-soft: #102a22;
+  --primary-border: #1e5241;
+  --on-primary: #06281e;
+
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-soft: #2e200b;
+  --accent-border: #5c4014;
+  --on-accent: #1f1302;
+
+  --success: #34d399;
+  --success-soft: #102a22;
+  --success-border: #1e5241;
+
+  --warn: #fbbf24;
+  --warn-soft: #2e200b;
+  --warn-border: #5c4014;
+
+  --danger: #f87171;
+  --danger-hover: #fca5a5;
+  --danger-soft: #311414;
+  --danger-border: #612626;
+  --on-danger: #2b0707;
+
+  --info: #7dd3fc;
+  --info-soft: #112430;
+  --info-border: #23475c;
+
+  --domain-finance: #34d399;
+  --domain-finance-soft: #102a22;
+  --domain-shopping: #f59e0b;
+  --domain-shopping-soft: #2e200b;
+  --domain-personal: #67b0c4;
+  --domain-personal-soft: #132830;
+  --domain-workshop: #94a3b8;
+  --domain-workshop-soft: #1e2630;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.25);
+  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --focus-ring: 0 0 0 3px rgba(52, 211, 153, 0.35);
+
+  --surface-header: #101312;
+  --backdrop-scrim: rgba(0, 0, 0, 0.65);
+  --backdrop-card: rgba(30, 36, 33, 0.96);
+}
+
+/* Base Canvas */
+html,
+body {
+  background: var(--bg);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile Paper Surface Utility */
+.papa-paper {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+/* Ambient Signal Dot */
+.papa-ambient-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  display: inline-block;
+  flex-shrink: 0;
+  background: var(--success);
+  box-shadow: 0 0 0 3px var(--success-soft);
+  transition:
+    background var(--dur-med) var(--ease-out),
+    box-shadow var(--dur-med) var(--ease-out);
+}
+
+.papa-ambient-dot[data-state='attention'] {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-soft);
+}
+
+.papa-ambient-dot[data-state='urgent'] {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+  animation: papa-pulse 2s ease-in-out infinite;
+}
+
+@keyframes papa-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.78;
+  }
+}
+
+/* Reduced Motion Safety */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

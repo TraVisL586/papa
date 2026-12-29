@@ -1,0 +1,746 @@
+.workshop-page .panel + .panel {
+  margin-top: 1rem;
+}
+
+.workshop-page button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+}
+
+.workshop-page button svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  flex: none;
+}
+
+.workshop-page .panel {
+  background: var(--card);
+  border-color: var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+.workshop-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.95rem;
+}
+
+.workshop-header h1 {
+  margin: 0 0 0.25rem;
+}
+
+.workshop-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.85rem;
+}
+
+.workshop-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.workshop-note {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.workshop-wallet-summary {
+  margin: 0.85rem 0 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-none);
+  display: grid;
+  gap: 0.65rem;
+}
+
+.workshop-wallet-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.workshop-wallet-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 0.6rem 0.9rem;
+}
+
+.workshop-wallet-grid > div {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.workshop-wallet-grid dt {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.workshop-wallet-grid dd {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.workshop-wallet-grid dd.is-highlight {
+  color: var(--accent-dark);
+}
+
+.workshop-wallet-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.4rem 0.65rem;
+  margin: 0.85rem 0 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-r-inner);
+  background: var(--surface);
+  font-size: 0.9rem;
+}
+
+.workshop-wallet-note svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  flex: none;
+  margin-top: 0.18rem;
+  color: var(--accent-dark);
+}
+
+.workshop-wallet-note > div {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.workshop-wallet-note strong {
+  color: var(--accent-dark);
+  font-variant-numeric: tabular-nums;
+}
+
+.workshop-toolbar {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+
+.workshop-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.workshop-search-box svg {
+  position: absolute;
+  left: 0.8rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.workshop-search-box input {
+  width: 100%;
+  min-width: 0;
+  padding-left: 2.35rem;
+  background: var(--surface);
+}
+
+.workshop-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.workshop-filter-pill {
+  min-height: 44px;
+  padding: 0.35rem 0.9rem;
+  border-radius: var(--ds-r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.workshop-filter-pill:hover:not(:disabled) {
+  background: var(--tint);
+  border-color: var(--primary-border);
+}
+
+.workshop-filter-pill[aria-pressed='true'] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.workshop-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.85rem 0 0;
+  display: grid;
+  gap: 0.85rem;
+}
+
+.workshop-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-none);
+  padding: 1rem 1.05rem;
+  background: var(--surface);
+  display: grid;
+  gap: 0.7rem;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.workshop-card[data-selected='true'] {
+  border-color: var(--accent-dark);
+  background: var(--primary-soft);
+  box-shadow: 0 10px 24px -12px rgba(14, 107, 82, 0.22);
+}
+
+.workshop-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.45rem 0.85rem;
+}
+
+.workshop-card-title-group {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.workshop-card-top h3 {
+  margin: 0;
+  font-size: 1.06rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.workshop-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.workshop-price {
+  color: var(--accent-dark);
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.workshop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.18rem 0.6rem;
+  border-radius: var(--ds-r-pill);
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.workshop-pill.is-ok {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--ds-success);
+}
+
+.workshop-pill.is-warn {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--ds-warning) 30%, transparent);
+  color: var(--ds-warning);
+}
+
+.workshop-pill.is-bad {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--ds-danger);
+}
+
+.workshop-pill.is-accent {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--accent-dark);
+}
+
+.workshop-meta-rows {
+  display: grid;
+  gap: 0.32rem;
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+
+.workshop-meta-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.workshop-meta-row svg {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  margin-top: 0.22rem;
+  color: var(--accent-dark);
+}
+
+.workshop-meta-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workshop-announcement {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--ds-r-inner);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 0.875rem;
+  color: var(--ink);
+}
+
+.workshop-announcement svg {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  margin-top: 0.18rem;
+  color: var(--accent-dark);
+}
+
+.workshop-tiers-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.workshop-tier-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--ds-r-inner);
+  border: 1px solid var(--line);
+  background: var(--card);
+  font-size: 0.8125rem;
+}
+
+.workshop-tier-chip strong {
+  color: var(--accent-dark);
+  font-variant-numeric: tabular-nums;
+}
+
+.workshop-tier-chip.is-sold-out {
+  opacity: 0.6;
+}
+
+.workshop-selected-banner {
+  margin-top: 0.75rem;
+  padding: 0.8rem 0.95rem;
+  border-radius: var(--ds-r-inner);
+  border: 1px solid var(--border);
+  background: var(--primary-soft);
+  display: grid;
+  gap: 0.35rem;
+}
+
+.workshop-tier-picker {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.workshop-tier-picker-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.workshop-tier-options {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.workshop-page .workshop-tier-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  width: 100%;
+  min-height: 48px;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--ds-r-inner);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.workshop-tier-option:hover:not(:disabled) {
+  background: var(--tint);
+  border-color: var(--primary-border);
+}
+
+.workshop-tier-option[aria-checked='true'] {
+  border-color: var(--accent-dark);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--accent-dark);
+}
+
+.workshop-tier-option-info {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.workshop-tier-option-info small {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.workshop-form {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 0.85rem;
+}
+
+.workshop-form label {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.workshop-form input,
+.workshop-form select {
+  width: 100%;
+  min-width: 0;
+}
+
+.workshop-form-error {
+  margin: 0;
+  color: var(--ds-danger);
+  font-weight: 500;
+}
+
+.workshop-registrations {
+  list-style: none;
+  padding: 0;
+  margin: 0.85rem 0 0;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.workshop-registrations li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem 0.9rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.workshop-registrations-info {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  flex: 1 1 15rem;
+}
+
+.workshop-registrations-info strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.workshop-registrations-aside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+}
+
+.workshop-code {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--ds-r-pill);
+  background: var(--tint);
+  color: var(--accent-dark);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.workshop-detail-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0.95rem 1.05rem;
+  border-radius: var(--radius-control);
+  background: var(--primary-soft);
+  border: 1px solid var(--border);
+  margin-bottom: 0.85rem;
+}
+
+.workshop-detail-hero h2 {
+  margin: 0.35rem 0 0;
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.workshop-detail-hero-price {
+  display: grid;
+  justify-items: end;
+  gap: 0.15rem;
+}
+
+.workshop-detail-hero-price strong {
+  font-size: 1.25rem;
+  color: var(--accent-dark);
+  font-variant-numeric: tabular-nums;
+}
+
+.workshop-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 0.75rem 1.1rem;
+  margin: 0.85rem 0 1rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.workshop-detail-grid > div {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.workshop-detail-grid dt {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.workshop-detail-grid dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.workshop-status-confirmed {
+  color: var(--ds-success);
+}
+
+.workshop-status-cancelled,
+.workshop-status-expired {
+  color: var(--ds-danger);
+}
+
+.workshop-status-pending {
+  color: var(--ds-warning);
+}
+
+.workshop-conflict-box {
+  margin-top: 0.85rem;
+  padding: 0.95rem 1.05rem;
+  border: 1px solid var(--danger-border);
+  border-inline-start: 4px solid var(--ds-danger);
+  border-radius: var(--radius-control);
+  background: var(--danger-soft);
+  display: grid;
+  gap: 0.65rem;
+}
+
+.workshop-conflict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+}
+
+.workshop-conflict-item {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--ds-r-inner);
+  background: var(--card);
+  border: 1px solid var(--danger-border);
+}
+
+.workshop-alt-grid {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.workshop-alt-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.8rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--ds-r-inner);
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.workshop-draft-box {
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--danger-border);
+  display: grid;
+  gap: 0.45rem;
+}
+
+.workshop-draft-box p {
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--ds-r-inner);
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-size: 0.9rem;
+}
+
+.workshop-cancel-confirm {
+  margin-top: 0.75rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  display: grid;
+  gap: 0.55rem;
+}
+
+.workshop-cancel-confirm p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.workshop-feedback-ok {
+  margin: 0.5rem 0 0;
+  color: var(--ds-success);
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+
+.workshop-register-dialog {
+  width: min(36rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 28px;
+  background: var(--card-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+}
+
+.workshop-register-dialog::backdrop {
+  background: var(--backdrop-scrim);
+}
+
+.workshop-dialog-inner {
+  padding: 1.35rem 1.45rem;
+}
+
+.workshop-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.workshop-dialog-head h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.workshop-page .workshop-dialog-close {
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.workshop-dialog-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 540px) {
+  .workshop-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .workshop-header-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .workshop-card {
+    padding: 0.85rem;
+  }
+  .workshop-dialog-inner {
+    padding: 1.05rem 1rem;
+  }
+  .workshop-card .actions button,
+  .workshop-form .actions button,
+  .workshop-page .actions button {
+    width: 100%;
+  }
+  .workshop-dialog-actions {
+    flex-direction: column-reverse;
+  }
+  .workshop-detail-hero-price {
+    justify-items: start;
+  }
+  .workshop-registrations li {
+    align-items: flex-start;
+  }
+}

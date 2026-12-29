@@ -1,0 +1,218 @@
+{
+  "schemaVersion": 2,
+  "turnId": "6b2c8e10-9a44-4f21-b712-445566778803",
+  "route": "multi",
+  "source": "model",
+  "answer": "Mình đã lên giỏ 2 mẻ brownie mini tại Abby Phan Huy Thực (đã trừ trứng có sẵn ở nhà). Chi nhánh này đang thiếu 1 gói B12191, bạn có thể đổi sang Abby Nơ Trang Long đủ hàng; lưu ý tạm tính 200.000 ₫ đang vượt mức đặt 180.000 ₫ và làm thiếu 50.000 ₫ cho hóa đơn tiền điện 7 ngày tới.",
+  "widgets": [
+    {
+      "id": "w_shop_cart_3",
+      "type": "shopping.cart_planner",
+      "domain": "shopping",
+      "source": "simulated",
+      "sourceDetail": "Danh mục Abby · Tồn thử",
+      "version": 4,
+      "title": "Giỏ nguyên liệu Brownie mini",
+      "subtitle": "2 mẻ · Abby Phan Huy Thực · Đã trừ trứng",
+      "caseRef": {
+        "caseKind": "shopping",
+        "caseId": "9f10b320-1c45-4a88-9e01-556677889903",
+        "path": "/mua-sam"
+      },
+      "data": {
+        "dish": "Brownie mini",
+        "count": 2,
+        "unit": "mẻ",
+        "pantryExcluded": ["egg"],
+        "branch": "Phan Huy Thực",
+        "stockSource": "simulated",
+        "items": [
+          {
+            "id": 561181,
+            "sku": "B12191",
+            "name": "Set brownie mini Abby",
+            "quantity": 2,
+            "unitPriceVnd": 100000,
+            "lineTotalVnd": 200000,
+            "stockOutcome": "short",
+            "stockQuantity": 1,
+            "missingQuantity": 1,
+            "stockLabel": "Bảng tồn thử ghi còn 1 gói tại Phan Huy Thực",
+            "productUrl": "https://abby.vn/san-pham/set-brownie-mini-b12191"
+          }
+        ],
+        "merchandiseTotalVnd": 200000,
+        "estimated": true,
+        "budgetCapVnd": 180000,
+        "alternatives": [
+          {
+            "proposalId": "branch:no-trang-long:0",
+            "kind": "branch",
+            "branch": "Nơ Trang Long",
+            "address": "214 Nơ Trang Long, Bình Thạnh",
+            "totalVnd": 200000,
+            "summary": "Đủ 2 gói B12191 tại Abby Nơ Trang Long (bảng tồn thử còn 3 gói)."
+          }
+        ],
+        "watch": null,
+        "fetchedAt": "2026-11-28T21:15:00+07:00"
+      },
+      "hitlActions": [
+        {
+          "id": "shop-switch-branch",
+          "kind": "api",
+          "label": "Đổi sang Abby Nơ Trang Long",
+          "variant": "primary",
+          "icon": "bag",
+          "disabled": false,
+          "request": {
+            "method": "POST",
+            "endpoint": "/api/shopping/proposals/apply",
+            "body": {
+              "proposalId": "branch:no-trang-long:0"
+            },
+            "versionField": "revision",
+            "expectedVersion": 4,
+            "sessionBound": true
+          },
+          "onSuccess": {
+            "kind": "patch_widget",
+            "successMessage": "Mình đã chuyển giỏ sang Abby Nơ Trang Long."
+          },
+          "onConflict": "reload_widget"
+        },
+        {
+          "id": "shop-watch-cart",
+          "kind": "api",
+          "label": "Theo dõi giỏ này",
+          "variant": "secondary",
+          "icon": "clock",
+          "disabled": false,
+          "request": {
+            "method": "POST",
+            "endpoint": "/api/shopping/watch",
+            "body": {
+              "expectedWatchId": null
+            },
+            "versionField": "revision",
+            "expectedVersion": 4,
+            "sessionBound": true
+          },
+          "onSuccess": {
+            "kind": "patch_widget",
+            "successMessage": "Đã bật theo dõi tồn kho cho giỏ tại Abby Phan Huy Thực."
+          },
+          "onConflict": "reload_widget"
+        },
+        {
+          "id": "shop-open-cart",
+          "kind": "navigate",
+          "label": "Xem giỏ →",
+          "variant": "ghost",
+          "icon": "arrow",
+          "disabled": false,
+          "href": "/mua-sam#gio",
+          "external": false
+        }
+      ]
+    },
+    {
+      "id": "w_fin_budget_3",
+      "type": "finance.budget_bar",
+      "domain": "finance",
+      "source": "simulated",
+      "sourceDetail": "Ví thử theo phiên",
+      "version": 3,
+      "title": "Kiểm chi giỏ & hóa đơn 7 ngày",
+      "subtitle": "Tạm tính theo tiền hàng, chưa gồm phí giao",
+      "proactive": {
+        "whyNow": "Tiền hàng 200.000 ₫ đang vượt mức đặt 180.000 ₫ (20.000 ₫) và làm thiếu 50.000 ₫ cho hóa đơn tiền điện sắp tới.",
+        "urgency": "attention",
+        "trigger": "user_turn_cross_check",
+        "expiresAt": null
+      },
+      "data": {
+        "subjectKind": "shopping_cart",
+        "subjectLabel": "Giỏ Brownie mini (2 mẻ)",
+        "currency": "VND",
+        "walletRevision": 3,
+        "balanceVnd": 500000,
+        "pendingIncomingVnd": 0,
+        "itemCostVnd": 200000,
+        "feeVnd": null,
+        "estimated": true,
+        "budgetCapVnd": 180000,
+        "remainingAfterSpendVnd": 300000,
+        "dueBillsWindowDays": 7,
+        "dueBillsTotalVnd": 350000,
+        "dueBills": [
+          {
+            "id": "electricity",
+            "label": "Tiền điện",
+            "amountVnd": 350000,
+            "dueDate": "2026-12-02",
+            "status": "short",
+            "shortfallVnd": 50000
+          }
+        ],
+        "remainingAfterBillsVnd": -50000,
+        "verdict": "bill_risk",
+        "shortfallVnd": 50000,
+        "balanceRecordedAt": "2026-11-28T20:30:00+07:00"
+      },
+      "hitlActions": [
+        {
+          "id": "shop-stripe-checkout",
+          "kind": "api",
+          "label": "Thanh toán thử Stripe",
+          "variant": "secondary",
+          "icon": "wallet",
+          "disabled": false,
+          "request": {
+            "method": "POST",
+            "endpoint": "/api/payments/checkout",
+            "body": {
+              "mode": "shopping",
+              "expectedAmountVnd": 200000
+            },
+            "versionField": "revision",
+            "expectedVersion": 4,
+            "sessionBound": true
+          },
+          "confirmPrompt": {
+            "title": "Thanh toán thử giỏ 200.000 ₫?",
+            "body": "Ví thử còn 300.000 ₫ sau giỏ (tạm tính, chưa gồm phí) và sẽ thiếu 50.000 ₫ cho hóa đơn tiền điện hạn 02/12.",
+            "confirmLabel": "Mở Stripe Test Mode",
+            "cancelLabel": "Kiểm lại giỏ"
+          },
+          "onSuccess": {
+            "kind": "redirect_external",
+            "successMessage": "Đang chuyển sang trang Stripe Checkout Test Mode."
+          },
+          "onConflict": "prompt_review"
+        },
+        {
+          "id": "fin-open-wallet",
+          "kind": "navigate",
+          "label": "Xem ví thử",
+          "variant": "ghost",
+          "icon": "wallet",
+          "disabled": false,
+          "href": "/tai-chinh",
+          "external": false
+        }
+      ]
+    }
+  ],
+  "createdAt": "2026-11-28T21:15:30+07:00",
+  "meta": {
+    "traceId": "6b2c8e10-9a44-4f21-b712-445566778803",
+    "requestFocus": null,
+    "hydratedMs": 165,
+    "totalMs": 1040,
+    "commitGuard": {
+      "cartRevision": 4,
+      "walletRevision": 3
+    }
+  }
+}

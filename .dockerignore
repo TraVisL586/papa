@@ -1,0 +1,17 @@
+.git
+.github
+.agents
+node_modules
+dist
+coverage
+.env
+.env.*
+.scratch
+test
+docs
+.playwright-cli
+docker-compose.yml
+*.md
+*.log
+.DS_Store
+Thumbs.db

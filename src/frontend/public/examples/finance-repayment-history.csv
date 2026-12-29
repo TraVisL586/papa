@@ -1,0 +1,5 @@
+﻿"Ngày","Người / đơn vị","Tiền vào","Tiền ra","Ghi chú","Trạng thái","Tham chiếu"
+"2026-11-24","Cửa hàng thuê đồ","","300000","ứng cọc trả trước đồ","posted","THUE-01"
+"2026-11-26","Cửa hàng thuê đồ","100000","","Chuyển lại một phần","posted","THUE-01"
+"2026-11-27","Khoản chuyển chưa rõ","100000","","Chuyển lại","posted",""
+"2026-11-27","Tiền hoàn đang xử lý","100000","","Đang xử lý hoàn","pending","THUE-01"

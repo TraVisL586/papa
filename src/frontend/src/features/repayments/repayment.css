@@ -1,0 +1,278 @@
+.repayment-page > .panel {
+  margin-top: 0.9rem;
+}
+.repayment-page p {
+  overflow-wrap: anywhere;
+}
+.repayment-page summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.repayment-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+}
+.repayment-header span {
+  color: var(--muted);
+}
+.repayment-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 1rem 0;
+  background: var(--surface);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-none);
+}
+.repayment-totals > div {
+  min-width: 0;
+  padding: 0.8rem;
+}
+.repayment-totals > div + div {
+  border-inline-start: 1px solid var(--line);
+}
+.repayment-totals dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.repayment-totals dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.repayment-totals > div:last-child dd {
+  color: var(--accent-dark);
+}
+.repayment-transfers {
+  border-top: 1px solid var(--line);
+  margin-top: 0.9rem;
+  padding-top: 0.8rem;
+}
+.repayment-transfers p {
+  color: var(--muted);
+  margin: 0.4rem 0 0;
+}
+.repayment-transfers small {
+  display: block;
+  color: var(--muted);
+}
+.repayment-ask-transfer {
+  margin-top: 0.4rem;
+}
+.repayment-links {
+  margin-top: 0.7rem;
+  gap: 0.5rem 1rem;
+}
+.repayment-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.repayment-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+}
+.repayment-form label {
+  display: grid;
+  gap: 0.25rem;
+  flex: 1 1 12rem;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+.repayment-form input,
+.repayment-form select {
+  min-width: 0;
+  width: 100%;
+}
+.repayment-form .repayment-reset {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+}
+.repayment-form .repayment-reset input {
+  min-height: auto;
+  width: auto;
+  accent-color: var(--accent);
+}
+.repayment-draft {
+  background: var(--tint);
+  border-inline-start: 3px solid var(--primary);
+  border-radius: var(--ds-r-inner);
+  padding: 0.75rem;
+  margin-top: 0.9rem;
+}
+.repayment-draft h3,
+.repayment-draft p {
+  margin: 0;
+}
+.repayment-draft p {
+  margin-top: 0.4rem;
+}
+.repayment-answer p {
+  white-space: pre-wrap;
+}
+.repayment-page {
+  padding-bottom: 18rem;
+}
+.repayment-income {
+  color: var(--ds-success);
+}
+.repayment-expense {
+  color: var(--ds-danger);
+}
+.repayment-pending {
+  color: var(--ds-warning);
+}
+.repayment-origin-date,
+.repayment-origin-reference {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.repayment-count {
+  display: inline-block;
+  font-size: 0.75rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--muted);
+}
+.repayment-transactions {
+  list-style: none;
+  padding: 0;
+  margin: 0.6rem 0;
+}
+.repayment-transactions > li {
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.repayment-transactions summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 44px;
+  align-items: center;
+}
+.repayment-transactions summary > span {
+  min-width: 0;
+}
+.repayment-transactions summary > span:last-child {
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.repayment-transactions summary small {
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.repayment-match-reason {
+  font-size: 0.8rem;
+  margin: 0.25rem 0;
+}
+.repayment-reference {
+  margin: 0.6rem 0;
+  padding: 0.6rem 0.8rem;
+  background: var(--surface);
+  border-radius: 12px;
+  font-size: 0.85rem;
+}
+.repayment-reference > div {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 0.6rem;
+  margin: 0.35rem 0;
+}
+.repayment-reference dt {
+  color: var(--muted);
+}
+.repayment-reference dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.repayment-ask-dock {
+  position: fixed;
+  z-index: 30;
+  bottom: var(--keyboard-offset, 0px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(50rem, 100%);
+  padding: 0.6rem 1rem max(0.65rem, env(safe-area-inset-bottom));
+  border: 1px solid var(--border);
+  border-radius: 20px 20px 0 0;
+  background: var(--card-elevated);
+  box-shadow: var(--shadow-card);
+}
+.repayment-ask-dock > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.85rem;
+}
+.repayment-ask-dock > header button {
+  box-shadow: none;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.75rem;
+}
+.repayment-ask-dock .repayment-form {
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+.repayment-ask-dock .repayment-form input {
+  flex: 1;
+  font-size: 1rem;
+}
+.repayment-ask-dock .repayment-answer {
+  max-height: min(16rem, 32dvh);
+  overflow: auto;
+  padding: 0.4rem 0;
+  font-size: 0.9rem;
+}
+.repayment-ask-dock .repayment-answer p {
+  margin: 0.3rem 0;
+}
+.repayment-ask-dock .repayment-answer small {
+  color: var(--muted);
+}
+.repayment-working::before {
+  content: '';
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--primary);
+  margin-right: 0.5rem;
+  animation: repayment-pulse 1.4s infinite;
+}
+@keyframes repayment-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .repayment-working::before {
+    animation: none;
+  }
+}
+@media (max-width: 420px) {
+  .repayment-totals {
+    grid-template-columns: 1fr;
+  }
+  .repayment-totals > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem 0.75rem;
+  }
+  .repayment-totals > div + div {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+}

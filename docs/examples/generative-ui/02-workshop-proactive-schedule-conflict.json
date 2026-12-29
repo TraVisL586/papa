@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 2,
+  "turnId": "3f8a1d40-7c21-4e92-a811-223344556602",
+  "route": "multi",
+  "source": "proactive",
+  "answer": "Ban tổ chức vừa đổi giờ Workshop Làm Brownie sáng (brownie-ws) sang 14:00–16:30 ngày 05/12, trùng 30 phút với hẹn Gặp đối tác tại Nhà Văn hóa Thanh Niên. Mình đã chuẩn bị bản xem trước dời lịch Nhà Văn hóa Thanh Niên sang 17:00, bạn cần cấp quyền chỉnh sửa Google Calendar trước khi xác nhận nhé.",
+  "widgets": [
+    {
+      "id": "w_ws_sched_change_2",
+      "type": "workshop.schedule_change",
+      "domain": "workshop",
+      "source": "sandbox",
+      "sourceDetail": "Pretix Test Mode · papa-demo",
+      "version": 2,
+      "title": "BTC đổi giờ Workshop · Trùng lịch Nhà Văn hóa Thanh Niên",
+      "subtitle": "brownie-ws · Đơn PTX-9042A · Trùng 30 phút từ 14:00",
+      "caseRef": {
+        "caseKind": "workshop",
+        "caseId": "4a91c220-8e14-4d02-9b11-334455667702",
+        "path": "/workshop/4a91c220-8e14-4d02-9b11-334455667702"
+      },
+      "proactive": {
+        "whyNow": "Pretix vừa dời brownie-ws sang 14:00 ngày 05/12, trùng trực tiếp 30 phút với hẹn Gặp đối tác tại Nhà Văn hóa Thanh Niên trên lịch của bạn.",
+        "urgency": "urgent",
+        "trigger": "worker_schedule",
+        "expiresAt": "2026-12-05T13:30:00+07:00"
+      },
+      "data": {
+        "registrationId": "4a91c220-8e14-4d02-9b11-334455667702",
+        "eventSlug": "brownie-ws",
+        "eventName": "Workshop Làm Brownie tại Quận 3",
+        "pretixOrderCode": "PTX-9042A",
+        "location": "Quận 3, TP. Hồ Chí Minh",
+        "previousSchedule": {
+          "startsAt": "2026-12-05T09:00:00+07:00",
+          "endsAt": "2026-12-05T11:30:00+07:00"
+        },
+        "newSchedule": {
+          "startsAt": "2026-12-05T14:00:00+07:00",
+          "endsAt": "2026-12-05T16:30:00+07:00"
+        },
+        "changedAt": "2026-11-28T21:05:00+07:00",
+        "changeSummary": "Dời từ 09:00–11:30 sang 14:00–16:30 cùng ngày 05/12/2026.",
+        "calendarConflict": {
+          "hasConflict": true,
+          "severity": "overlap",
+          "conflictingEvent": {
+            "caseId": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+            "title": "Gặp đối tác tại Nhà Văn hóa Thanh Niên",
+            "startsAt": "2026-12-05T14:00:00+07:00",
+            "endsAt": "2026-12-05T14:30:00+07:00",
+            "location": "Nhà Văn hóa Thanh Niên, Quận 1",
+            "source": "live"
+          },
+          "overlapMinutes": 30
+        },
+        "suggestedAlternatives": [
+          {
+            "kind": "reschedule_calendar",
+            "label": "Dời hẹn Nhà Văn hóa Thanh Niên sang 17:00–17:30",
+            "detail": "Khung 17:00 trống sau khi workshop kết thúc lúc 16:30."
+          },
+          {
+            "kind": "keep_calendar_skip_workshop",
+            "label": "Giữ hẹn Nhà Văn hóa Thanh Niên, chuyển sang suất brownie-ws-chieu (06/12)",
+            "detail": "Mở hồ sơ để hủy suất cũ và đổi sang suất 06/12 14:00–16:30."
+          }
+        ]
+      },
+      "hitlActions": [
+        {
+          "id": "ws-open-reg-case",
+          "kind": "navigate",
+          "label": "Mở hồ sơ workshop",
+          "variant": "secondary",
+          "icon": "ticket",
+          "disabled": false,
+          "href": "/workshop/4a91c220-8e14-4d02-9b11-334455667702",
+          "external": false
+        },
+        {
+          "id": "appt-open-venue-case",
+          "kind": "navigate",
+          "label": "Xem lịch hẹn Nhà Văn hóa Thanh Niên",
+          "variant": "ghost",
+          "icon": "calendar",
+          "disabled": false,
+          "href": "/ca-nhan/cuoc-hen/7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+          "external": false
+        }
+      ]
+    },
+    {
+      "id": "w_cal_diff_2",
+      "type": "personal.calendar_diff",
+      "domain": "personal",
+      "source": "live",
+      "sourceDetail": "Google Calendar",
+      "version": 4,
+      "title": "Xem trước dời lịch Nhà Văn hóa Thanh Niên",
+      "subtitle": "Cần cấp quyền chỉnh sửa trước khi ghi",
+      "caseRef": {
+        "caseKind": "appointment",
+        "caseId": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+        "path": "/ca-nhan/cuoc-hen/7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d"
+      },
+      "proactive": {
+        "whyNow": "Cần xử lý trùng lịch trước 13:30 ngày 05/12 để không lỡ cả workshop lẫn hẹn Nhà Văn hóa Thanh Niên.",
+        "urgency": "attention",
+        "trigger": "calendar_sync",
+        "expiresAt": "2026-12-05T13:30:00+07:00"
+      },
+      "data": {
+        "operation": "update",
+        "caseId": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+        "etag": "\"3489201849200000\"",
+        "canWriteCalendar": false,
+        "linkedRegistrationId": "4a91c220-8e14-4d02-9b11-334455667702",
+        "before": {
+          "title": "Gặp đối tác tại Nhà Văn hóa Thanh Niên",
+          "startAt": "2026-12-05T14:00:00+07:00",
+          "endAt": "2026-12-05T14:30:00+07:00",
+          "location": "Nhà Văn hóa Thanh Niên, Quận 1"
+        },
+        "after": {
+          "title": "Gặp đối tác tại Nhà Văn hóa Thanh Niên",
+          "startAt": "2026-12-05T17:00:00+07:00",
+          "endAt": "2026-12-05T17:30:00+07:00",
+          "location": "Nhà Văn hóa Thanh Niên, Quận 1"
+        },
+        "changedFields": ["startAt", "endAt"],
+        "notifyAttendeesWarning": true
+      },
+      "hitlActions": [
+        {
+          "id": "cal-confirm-reschedule",
+          "kind": "api",
+          "label": "Xác nhận dời lịch Nhà Văn hóa Thanh Niên sang 17:00",
+          "variant": "primary",
+          "icon": "calendar",
+          "disabled": true,
+          "guardCode": "WRITE_PERMISSION_REQUIRED",
+          "disabledReason": "Kết nối Google Calendar hiện mới có quyền đọc (read-only). Bạn hãy cấp quyền chỉnh sửa trước khi lưu thay đổi.",
+          "request": {
+            "method": "POST",
+            "endpoint": "/api/appointments/calendar/change",
+            "body": {
+              "action": "update",
+              "confirm": true,
+              "caseId": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+              "title": "Gặp đối tác tại Nhà Văn hóa Thanh Niên",
+              "startAt": "2026-12-05T17:00:00+07:00",
+              "endAt": "2026-12-05T17:30:00+07:00",
+              "location": "Nhà Văn hóa Thanh Niên, Quận 1"
+            },
+            "versionField": "etag",
+            "expectedVersion": "\"3489201849200000\"",
+            "sessionBound": true
+          },
+          "confirmPrompt": {
+            "title": "Xác nhận cập nhật Google Calendar?",
+            "body": "Google Calendar có thể gửi thông báo đổi giờ tới người tham dự cuộc hẹn.",
+            "confirmLabel": "Lưu lên Google Calendar",
+            "cancelLabel": "Để sau"
+          },
+          "onSuccess": {
+            "kind": "patch_widget",
+            "successMessage": "Đã dời hẹn Gặp đối tác tại Nhà Văn hóa Thanh Niên sang 17:00 trên Google Calendar."
+          },
+          "onConflict": "prompt_review"
+        },
+        {
+          "id": "cal-grant-write",
+          "kind": "oauth_connect",
+          "label": "Cấp quyền chỉnh sửa Google Calendar",
+          "variant": "secondary",
+          "icon": "calendar",
+          "disabled": false,
+          "provider": "google_calendar",
+          "write": true,
+          "endpoint": "/api/appointments/calendar/connect"
+        }
+      ]
+    }
+  ],
+  "createdAt": "2026-11-28T21:12:00+07:00",
+  "meta": {
+    "traceId": "3f8a1d40-7c21-4e92-a811-223344556602",
+    "requestFocus": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+    "hydratedMs": 180,
+    "totalMs": 180,
+    "commitGuard": {
+      "calendarBasis": [
+        {
+          "id": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+          "version": 2
+        }
+      ]
+    }
+  }
+}

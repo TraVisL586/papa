@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 2,
+  "turnId": "8d4e2f00-3b12-4c77-9a88-667788990004",
+  "route": "personal",
+  "source": "proactive",
+  "answer": "Bạn có hẹn Gặp đối tác tại Nhà Văn hóa Thanh Niên lúc 14:00 (25–30 phút nữa). Địa điểm: Nhà Văn hóa Thanh Niên, Quận 1, TP. Hồ Chí Minh.",
+  "widgets": [
+    {
+      "id": "w_personal_event_4",
+      "type": "personal.event_detail",
+      "domain": "personal",
+      "source": "simulated",
+      "sourceDetail": "Lịch mẫu",
+      "version": 2,
+      "title": "Gặp đối tác tại Nhà Văn hóa Thanh Niên",
+      "subtitle": "Lịch mẫu",
+      "caseRef": {
+        "caseKind": "appointment",
+        "caseId": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+        "path": "/ca-nhan/cuoc-hen/7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d"
+      },
+      "proactive": {
+        "whyNow": "Cuộc hẹn Gặp đối tác tại Nhà Văn hóa Thanh Niên bắt đầu lúc 14:00 tại Nhà Văn hóa Thanh Niên, Quận 1, TP. Hồ Chí Minh.",
+        "urgency": "attention",
+        "trigger": "worker_schedule"
+      },
+      "data": {
+        "caseId": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+        "eventTitle": "Gặp đối tác tại Nhà Văn hóa Thanh Niên",
+        "eventStatus": "in-person",
+        "calendarSource": "sample",
+        "startAt": "2026-12-05T14:00:00+07:00",
+        "endAt": "2026-12-05T14:30:00+07:00",
+        "location": "Nhà Văn hóa Thanh Niên, Quận 1, TP. Hồ Chí Minh",
+        "notes": "Mang tài liệu giới thiệu dự án.",
+        "remindEnabled": true,
+        "editable": true
+      },
+      "hitlActions": [
+        {
+          "id": "event-reschedule",
+          "kind": "chat_prompt",
+          "label": "Đổi giờ",
+          "variant": "primary",
+          "icon": "clock",
+          "disabled": false,
+          "prompt": "Đổi giờ cuộc hẹn “Gặp đối tác tại Nhà Văn hóa Thanh Niên” sang ",
+          "mode": "prefill",
+          "focusId": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d"
+        },
+        {
+          "id": "event-cancel",
+          "kind": "chat_prompt",
+          "label": "Hủy lịch",
+          "variant": "secondary",
+          "icon": "alert",
+          "disabled": false,
+          "prompt": "Hủy cuộc hẹn “Gặp đối tác tại Nhà Văn hóa Thanh Niên”",
+          "mode": "send",
+          "focusId": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d"
+        },
+        {
+          "id": "event-open-calendar",
+          "kind": "navigate",
+          "label": "Mở lịch Cá nhân",
+          "variant": "ghost",
+          "icon": "calendar",
+          "disabled": false,
+          "href": "/ca-nhan",
+          "external": false
+        }
+      ]
+    }
+  ],
+  "createdAt": "2026-11-28T21:18:00+07:00",
+  "meta": {
+    "traceId": "8d4e2f00-3b12-4c77-9a88-667788990004",
+    "requestFocus": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+    "hydratedMs": 120,
+    "totalMs": 120,
+    "commitGuard": {
+      "calendarBasis": [
+        {
+          "id": "7a1f4c90-2b3e-4d5a-9c10-8e2f3a4b5c6d",
+          "version": 2
+        }
+      ]
+    }
+  }
+}

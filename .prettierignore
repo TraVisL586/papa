@@ -1,0 +1,12 @@
+node_modules
+dist
+coverage
+pnpm-lock.yaml
+.agents
+docs
+*.md
+src/frontend/public/icons
+*.png
+*.jpg
+*.svg
+*.ico
