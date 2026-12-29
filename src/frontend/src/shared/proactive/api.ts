@@ -1,6 +1,7 @@
 import type {
   ActionLedgerItem,
   ActionSnoozeRequest,
+  AiUsageBudgetStatus,
   AutonomyMode,
   AutonomyPolicy,
   ChatConversationSummary,
@@ -14,6 +15,7 @@ import type {
   RpdBudgetStatus,
   SilentLogEntry,
   StandingGoal,
+  UpdateAiUsageBudget,
   UpdateOutboundChannel,
   UpdateStandingGoal,
   WorthActingDecision,
@@ -287,15 +289,28 @@ export async function testOutboundChannel(id: string): Promise<{
   })
 }
 
-/* ---------- RPD Budget & Conversations (v3.5) ---------- */
-export async function fetchRpdBudget(): Promise<RpdBudgetStatus | null> {
+/* ---------- AI Usage & Budget + Conversations (v3.6) ---------- */
+export async function fetchAiUsageBudget(): Promise<AiUsageBudgetStatus | null> {
   try {
-    return await jsonRequest<RpdBudgetStatus>('/api/proactive/rpd-budget')
+    return await jsonRequest<AiUsageBudgetStatus>('/api/proactive/ai-usage')
   } catch (error) {
     const status = (error as { status?: number }).status
     if (status === 401 || status === 404) return null
     return null
   }
+}
+
+export async function updateAiUsageBudget(
+  patch: UpdateAiUsageBudget,
+): Promise<AiUsageBudgetStatus> {
+  return jsonRequest<AiUsageBudgetStatus>('/api/proactive/ai-usage', {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+}
+
+export async function fetchRpdBudget(): Promise<RpdBudgetStatus | null> {
+  return fetchAiUsageBudget()
 }
 
 export async function fetchChatConversations(): Promise<ChatConversationSummary[]> {

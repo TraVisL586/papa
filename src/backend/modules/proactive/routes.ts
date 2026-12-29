@@ -9,6 +9,7 @@ import {
   BatchActionRequestSchema,
   CreateOutboundChannelSchema,
   OsNotificationIngestSchema,
+  UpdateAiUsageBudgetSchema,
   UpdateAutonomyRequestSchema,
   UpdateOutboundChannelSchema,
 } from '../../../shared/proactive.ts'
@@ -35,7 +36,7 @@ import {
   updateOutboundChannel,
 } from './outbound-delivery.ts'
 import { processSignal } from './ripple-engine.ts'
-import { getOwnerRpdBudgetStatus } from './rpd-budget.ts'
+import { getOwnerRpdBudgetStatus, updateOwnerAiUsageBudget } from './rpd-budget.ts'
 import {
   BRIEFING_SYNTH_QUEUE,
   SIGNAL_DISPATCH_QUEUE,
@@ -79,6 +80,12 @@ export function registerProactiveModule(app: FastifyInstance, options: RegisterP
       reply.code(503).send({ code: 'proactive-unavailable' }),
     )
     app.get('/api/proactive/rpd-budget', async (_request, reply) =>
+      reply.code(503).send({ code: 'proactive-unavailable' }),
+    )
+    app.get('/api/proactive/ai-usage', async (_request, reply) =>
+      reply.code(503).send({ code: 'proactive-unavailable' }),
+    )
+    app.patch('/api/proactive/ai-usage', async (_request, reply) =>
       reply.code(503).send({ code: 'proactive-unavailable' }),
     )
     return { sse: null }
@@ -385,6 +392,24 @@ export function registerProactiveModule(app: FastifyInstance, options: RegisterP
         evaluateMatchingGoals(pool, targetOwnerId, 'os_notifications', { boss }),
     })
     return result
+  })
+
+  app.get('/api/proactive/ai-usage', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    return getOwnerRpdBudgetStatus(pool, ownerId)
+  })
+
+  app.patch('/api/proactive/ai-usage', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    const parsed = UpdateAiUsageBudgetSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ code: 'invalid-ai-usage-budget', error: 'Cấu hình ngân sách AI không hợp lệ.' })
+    }
+    return updateOwnerAiUsageBudget(pool, ownerId, parsed.data)
   })
 
   app.get('/api/proactive/rpd-budget', async (request, reply) => {

@@ -163,7 +163,7 @@
 
     --ink-primary: #eceef2;
     --ink-muted: #8f96a3;
-    --ink-subtle: #828997;
+    --ink-subtle: #878e9c;
 
     --primary: #34d399;
     --primary-hover: #6ee7b7;
@@ -235,7 +235,7 @@
 
   --ink-primary: #eceef2;
   --ink-muted: #8f96a3;
-  --ink-subtle: #828997;
+  --ink-subtle: #878e9c;
 
   --primary: #34d399;
   --primary-hover: #6ee7b7;
@@ -254,18 +254,18 @@
   --success-border: #1d4d3e;
 
   --warn: #fbbf24;
-  --warn-soft: #2e200b;
-  --warn-border: #5c4014;
+  --warn-soft: #291d0c;
+  --warn-border: #523814;
 
   --danger: #f87171;
   --danger-hover: #fca5a5;
-  --danger-soft: #311414;
-  --danger-border: #612626;
-  --on-danger: #2b0707;
+  --danger-soft: #2b1517;
+  --danger-border: #592629;
+  --on-danger: #290707;
 
   --info: #7dd3fc;
-  --info-soft: #112430;
-  --info-border: #23475c;
+  --info-soft: #12212c;
+  --info-border: #214054;
 
   --domain-finance: #34d399;
   --domain-finance-soft: #0f2620;

@@ -21,7 +21,7 @@ export type TaskMemoryRecord = {
 export type LearnedPreferenceView = {
   id: string
   field: string
-  group: 'shopping' | 'personal' | 'workshop'
+  group: 'shopping' | 'personal' | 'workshop' | 'study' | 'finance'
   label: string
   value: string
   version: number
@@ -32,7 +32,7 @@ export type LearnedPreferenceView = {
 
 const fieldMetadata: Record<
   string,
-  { group: 'shopping' | 'personal' | 'workshop'; label: string }
+  { group: 'shopping' | 'personal' | 'workshop' | 'study' | 'finance'; label: string }
 > = {
   'shopping.allergy_diet': { group: 'shopping', label: 'Dị ứng & kiêng khem' },
   'shopping.taste': { group: 'shopping', label: 'Khẩu vị' },
@@ -40,6 +40,11 @@ const fieldMetadata: Record<
   'shopping.branch': { group: 'shopping', label: 'Chi nhánh Abby quen' },
   'personal.transport': { group: 'personal', label: 'Phương tiện ưu tiên' },
   'personal.origin': { group: 'personal', label: 'Điểm xuất phát quen' },
+  'personal.communication_style': { group: 'personal', label: 'Phong cách phản hồi ưa thích' },
+  'personal.routine': { group: 'personal', label: 'Thói quen / lịch sinh hoạt' },
+  'study.focus_hours': { group: 'study', label: 'Khung giờ học tập ưa thích' },
+  'study.courses': { group: 'study', label: 'Môn học đang theo dõi' },
+  'finance.savings_goal': { group: 'finance', label: 'Mục tiêu tiết kiệm / ngân sách' },
   'workshop.interests': { group: 'workshop', label: 'Chủ đề sự kiện yêu thích' },
   'workshop.schedule': { group: 'workshop', label: 'Khung giờ hay rảnh' },
   'workshop.budget': { group: 'workshop', label: 'Ngân sách sự kiện' },

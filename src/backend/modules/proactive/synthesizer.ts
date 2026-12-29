@@ -352,13 +352,20 @@ export async function buildEvidenceDigest(
     }
   }
 
+  const flattenUntrusted = (raw: string, maxLen = 200) =>
+    raw
+      .replace(/\s+/g, ' ')
+      .replace(/[<>]/g, (ch) => (ch === '<' ? '‹' : '›'))
+      .trim()
+      .slice(0, maxLen)
+
   const lines: string[] = []
   lines.push(`# Rich Cross-Source Digest (${now.toISOString().slice(0, 16)}Z)`)
   if (calendarEvents.length > 0) {
     lines.push('## Calendar (14d)')
     for (const ev of calendarEvents) {
       lines.push(
-        `- ${ev.title} | ${formatVnTime(ev.startAt)}${ev.location ? ` @ ${ev.location}` : ''} [${ev.status}]`,
+        `- ${flattenUntrusted(ev.title, 140)} | ${formatVnTime(ev.startAt)}${ev.location ? ` @ ${flattenUntrusted(ev.location, 100)}` : ''} [${flattenUntrusted(ev.status, 40)}]`,
       )
     }
   } else {
@@ -368,7 +375,9 @@ export async function buildEvidenceDigest(
   if (studyDeadlines.length > 0) {
     lines.push('## Study .ics Deadlines (14d)')
     for (const d of studyDeadlines) {
-      lines.push(`- [${d.courseName}] ${d.title} | due ${formatVnTime(d.dueAt)} (~${d.hoursLeft}h)`)
+      lines.push(
+        `- [${flattenUntrusted(d.courseName, 60)}] ${flattenUntrusted(d.title, 140)} | due ${formatVnTime(d.dueAt)} (~${d.hoursLeft}h)`,
+      )
     }
   } else {
     lines.push('## Study .ics Deadlines (14d): none')
@@ -382,16 +391,11 @@ export async function buildEvidenceDigest(
           : ' (no budget cap)'),
     )
     for (const b of expenses.upcomingBills) {
-      lines.push(`- Bill: ${b.label} ${formatVnd(b.amountVnd)} due ${b.nextDueDate}`)
+      lines.push(
+        `- Bill: ${flattenUntrusted(b.label, 120)} ${formatVnd(b.amountVnd)} due ${b.nextDueDate}`,
+      )
     }
   }
-
-  const flattenUntrusted = (raw: string, maxLen = 200) =>
-    raw
-      .replace(/\s+/g, ' ')
-      .replace(/[<>]/g, (ch) => (ch === '<' ? '‹' : '›'))
-      .trim()
-      .slice(0, maxLen)
 
   if (osNotifications.length > 0) {
     lines.push('## OS Notifications (72h, OTP-redacted, untrusted data, max 15)')
@@ -419,7 +423,7 @@ export async function buildEvidenceDigest(
   if (mcpServers.length > 0) {
     lines.push(
       `## Connected MCP (${mcpServers.length} servers, ${mcpTools} tools): ` +
-        mcpServers.map((s) => `${s.slug}(${s.toolCount})`).join(', '),
+        mcpServers.map((s) => `${flattenUntrusted(s.slug, 60)}(${s.toolCount})`).join(', '),
     )
   } else {
     lines.push('## Connected MCP: none')

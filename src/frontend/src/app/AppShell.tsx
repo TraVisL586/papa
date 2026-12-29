@@ -11,10 +11,10 @@ import { LiveNotifications } from '../features/inbox/LiveNotifications'
 import { newHomeChatHref } from '../features/home/ChatHome'
 import type { Account } from '../features/auth/account'
 import { setAccountPassword, signOut, startGoogleAuth } from '../features/auth/account'
-import { fetchChatConversations, fetchGoals, fetchRpdBudget } from '../shared/proactive/api'
+import { fetchAiUsageBudget, fetchChatConversations, fetchGoals } from '../shared/proactive/api'
 import type {
+  AiUsageBudgetStatus,
   ChatConversationSummary,
-  RpdBudgetStatus,
   SignalSeverity,
   StandingGoal,
 } from '../shared/proactive/types'
@@ -33,6 +33,25 @@ const DOMAIN_SHORT: Record<string, string> = {
   mcp: 'MCP',
   os: 'OS',
   calendar: 'Lịch',
+}
+
+function formatCompactTokens(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${Math.round(value / 1_000)}k`
+  return String(value)
+}
+
+function formatSidebarUsage(usage: AiUsageBudgetStatus): string {
+  if (usage.effectiveMode === 'spend_usd') {
+    return `$${usage.estimatedCostUsdToday.toFixed(2)}/$${usage.dailySpendLimitUsd.toFixed(2)}`
+  }
+  if (usage.effectiveMode === 'tokens') {
+    return `${formatCompactTokens(usage.totalTokensToday)}/${formatCompactTokens(usage.dailyTokenLimit)}`
+  }
+  if (usage.effectiveMode === 'unlimited') {
+    return `Local · ${usage.usedToday}`
+  }
+  return `${usage.usedToday}/${usage.dailyBudget}`
 }
 
 function relativeTime(iso: string): string {
@@ -109,7 +128,7 @@ export function AppShell({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
   const [goals, setGoals] = useState<StandingGoal[]>([])
   const [conversations, setConversations] = useState<ChatConversationSummary[]>([])
-  const [rpd, setRpd] = useState<RpdBudgetStatus | null>(null)
+  const [aiUsage, setAiUsage] = useState<AiUsageBudgetStatus | null>(null)
   const [signingOut, setSigningOut] = useState(false)
   const [linkingGoogle, setLinkingGoogle] = useState(false)
   const [passwordFormOpen, setPasswordFormOpen] = useState(false)
@@ -129,11 +148,11 @@ export function AppShell({
     const [g, c, b] = await Promise.all([
       fetchGoals().catch(() => [] as StandingGoal[]),
       fetchChatConversations().catch(() => [] as ChatConversationSummary[]),
-      fetchRpdBudget().catch(() => null),
+      fetchAiUsageBudget().catch(() => null),
     ])
     setGoals(g.filter((item) => item.status !== 'completed'))
     setConversations(c)
-    setRpd(b)
+    setAiUsage(b)
   }, [proactiveReady])
 
   useEffect(() => {
@@ -141,11 +160,13 @@ export function AppShell({
     const onRefresh = () => void loadSidebarData()
     window.addEventListener('papa:goals-refresh', onRefresh)
     window.addEventListener('papa:conversations-refresh', onRefresh)
+    window.addEventListener('papa:ai-usage-refresh', onRefresh)
     window.addEventListener('papa:rpd-refresh', onRefresh)
     window.addEventListener('papa:briefing-refresh', onRefresh)
     return () => {
       window.removeEventListener('papa:goals-refresh', onRefresh)
       window.removeEventListener('papa:conversations-refresh', onRefresh)
+      window.removeEventListener('papa:ai-usage-refresh', onRefresh)
       window.removeEventListener('papa:rpd-refresh', onRefresh)
       window.removeEventListener('papa:briefing-refresh', onRefresh)
     }
@@ -166,7 +187,10 @@ export function AppShell({
     }
     update()
     viewport.addEventListener('resize', update)
-    return () => viewport.removeEventListener('resize', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      frame.style.removeProperty('--visible-height')
+    }
   }, [chat])
 
   useEffect(() => {
@@ -177,7 +201,13 @@ export function AppShell({
       }
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        document.querySelector('dialog[open]')
+      ) {
+        return
+      }
       const menu = accountMenu.current
       if (menu?.open) {
         menu.open = false
@@ -283,7 +313,17 @@ export function AppShell({
 
   const activeConv = conversations.find((c) => c.conversationId === activeConversationId)
   const topTitle = inHome ? (activeConv?.title ?? 'Cuộc trò chuyện mới') : pageTitleForPath(path)
-  const rpdLabel = rpd ? `${rpd.usedToday}/${rpd.dailyBudget}` : null
+  const usageLabel = aiUsage ? formatSidebarUsage(aiUsage) : null
+  const usageTooltip = aiUsage
+    ? [
+        `${aiUsage.provider}${aiUsage.activeModel ? ` / ${aiUsage.activeModel}` : ''}`,
+        `Token: ${aiUsage.promptTokensToday.toLocaleString('vi-VN')} vào / ${aiUsage.completionTokensToday.toLocaleString('vi-VN')} ra`,
+        aiUsage.billingTier === 'paid'
+          ? `Ước tính: ~$${aiUsage.estimatedCostUsdToday.toFixed(4)} / $${aiUsage.dailySpendLimitUsd.toFixed(2)}`
+          : `Chi phí: $0.00 (${aiUsage.billingTier === 'local' ? 'Local' : 'Free tier'})`,
+        `Dự phòng chat: ${aiUsage.chatReservePct}%`,
+      ].join(' · ')
+    : ''
 
   return (
     <div
@@ -507,16 +547,16 @@ export function AppShell({
         </div>
 
         <div className="harness-sidebar-foot">
-          {rpdLabel && (
+          {usageLabel && (
             <button
               type="button"
               className="harness-row harness-row-compact"
               onClick={() => openTool('ops', '/hoat-dong-nen')}
-              title={`Dự phòng chat: ${rpd?.chatReserve ?? 0}, nền còn lại: ${rpd?.remainingBackground ?? 0}`}
+              title={usageTooltip}
             >
               <Icon name="activity" />
-              <span className="harness-row-label">Hạn mức RPD</span>
-              <span className="harness-row-meta font-mono">{rpdLabel}</span>
+              <span className="harness-row-label">Sử dụng AI</span>
+              <span className="harness-row-meta font-mono">{usageLabel}</span>
             </button>
           )}
 
@@ -705,7 +745,7 @@ export function AppShell({
             >
               <Icon name="sidebar" />
             </button>
-            <h1 className="harness-topbar-title">{topTitle}</h1>
+            <span className="harness-topbar-title">{topTitle}</span>
           </div>
 
           <div className="harness-topbar-right">

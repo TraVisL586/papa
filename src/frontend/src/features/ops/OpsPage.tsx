@@ -3,15 +3,17 @@ import {
   createGoal,
   deleteGoal,
   evaluateGoal,
+  fetchAiUsageBudget,
   fetchGoals,
-  fetchRpdBudget,
   fetchSilentLog,
+  updateAiUsageBudget,
   updateGoal,
 } from '../../shared/proactive/api'
 import type {
+  AiUsageBudgetMode,
+  AiUsageBudgetStatus,
   GoalPriority,
   LifeDomain,
-  RpdBudgetStatus,
   SilentLogEntry,
   StandingGoal,
 } from '../../shared/proactive/types'
@@ -91,11 +93,38 @@ const filterOptions: { id: OpsFilter; label: string }[] = [
   { id: 'adaptive-review', label: 'Cá nhân hóa' },
 ]
 
+function formatCompactTokens(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${Math.round(value / 1_000)}k`
+  return String(value)
+}
+
+const BUDGET_MODE_LABEL: Record<AiUsageBudgetMode, string> = {
+  auto: 'Tự động theo API',
+  spend_usd: 'Theo chi phí USD (Paid API)',
+  requests: 'Theo lượt gọi/ngày (Free tier)',
+  tokens: 'Theo token/ngày',
+  unlimited: 'Không giới hạn (Local)',
+}
+
+const BILLING_TIER_LABEL: Record<AiUsageBudgetStatus['billingTier'], string> = {
+  free: 'Miễn phí',
+  paid: 'Trả phí',
+  local: 'Local',
+}
+
 export function OpsPage({ embedded = false }: { embedded?: boolean }) {
   const [jobs, setJobs] = useState<Job[]>()
   const [goals, setGoals] = useState<StandingGoal[]>([])
   const [silentLog, setSilentLog] = useState<SilentLogEntry[]>([])
-  const [rpd, setRpd] = useState<RpdBudgetStatus | null>(null)
+  const [usage, setUsage] = useState<AiUsageBudgetStatus | null>(null)
+  const [budgetModeInput, setBudgetModeInput] = useState<AiUsageBudgetMode>('auto')
+  const [reqLimitInput, setReqLimitInput] = useState('900')
+  const [spendLimitInput, setSpendLimitInput] = useState('1.00')
+  const [tokenLimitInput, setTokenLimitInput] = useState('2000000')
+  const [reservePctInput, setReservePctInput] = useState('15')
+  const [savingBudget, setSavingBudget] = useState(false)
+  const [budgetNotice, setBudgetNotice] = useState('')
   const [filter, setFilter] = useState<OpsFilter>('all')
   const [report, setReport] = useState('')
   const [goalNotice, setGoalNotice] = useState('')
@@ -107,11 +136,11 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [response, goalList, silentEntries, rpdStatus] = await Promise.all([
+      const [response, goalList, silentEntries, usageStatus] = await Promise.all([
         fetch('/api/ops/jobs', { signal }),
         fetchGoals().catch(() => [] as StandingGoal[]),
         fetchSilentLog(15).catch(() => [] as SilentLogEntry[]),
-        fetchRpdBudget().catch(() => null),
+        fetchAiUsageBudget().catch(() => null),
       ])
       if (response.ok) {
         const data: { jobs: Job[] } = await response.json()
@@ -120,7 +149,14 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
       if (!signal?.aborted) {
         setGoals(goalList)
         setSilentLog(silentEntries)
-        setRpd(rpdStatus)
+        setUsage(usageStatus)
+        if (usageStatus) {
+          setBudgetModeInput(usageStatus.budgetMode)
+          setReqLimitInput(String(usageStatus.dailyBudget))
+          setSpendLimitInput(usageStatus.dailySpendLimitUsd.toFixed(2))
+          setTokenLimitInput(String(usageStatus.dailyTokenLimit))
+          setReservePctInput(String(usageStatus.chatReservePct))
+        }
       }
     } catch {
       if (!signal?.aborted) setReport('Chưa tải được hoạt động nền. Hãy thử lại.')
@@ -140,6 +176,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
     window.addEventListener('papa:attention-refresh', onWake)
     window.addEventListener('papa:briefing-refresh', onWake)
     window.addEventListener('papa:goals-refresh', onWake)
+    window.addEventListener('papa:ai-usage-refresh', onWake)
     window.addEventListener('papa:rpd-refresh', onWake)
     return () => {
       controller.abort()
@@ -147,6 +184,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
       window.removeEventListener('papa:attention-refresh', onWake)
       window.removeEventListener('papa:briefing-refresh', onWake)
       window.removeEventListener('papa:goals-refresh', onWake)
+      window.removeEventListener('papa:ai-usage-refresh', onWake)
       window.removeEventListener('papa:rpd-refresh', onWake)
     }
   }, [refresh])
@@ -184,6 +222,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
       const result = await evaluateGoal(goal.id)
       setGoalNotice(`"${goal.title}" (${result.decision.decision}): ${result.decision.reason}`)
       window.dispatchEvent(new Event('papa:briefing-refresh'))
+      window.dispatchEvent(new Event('papa:ai-usage-refresh'))
       window.dispatchEvent(new Event('papa:rpd-refresh'))
       await refresh()
     } catch (err) {
@@ -222,14 +261,61 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
     }
   }
 
+  async function handleSaveBudget(e: FormEvent) {
+    e.preventDefault()
+    setSavingBudget(true)
+    setBudgetNotice('')
+    try {
+      const updated = await updateAiUsageBudget({
+        budgetMode: budgetModeInput,
+        dailyRequestLimit: Math.max(
+          10,
+          Math.min(100_000, Math.round(Number(reqLimitInput) || 900)),
+        ),
+        dailySpendLimitUsd: Math.max(0.01, Math.min(1000, Number(spendLimitInput) || 1)),
+        dailyTokenLimit: Math.max(
+          10_000,
+          Math.min(1_000_000_000, Math.round(Number(tokenLimitInput) || 2_000_000)),
+        ),
+        chatReservePct: Math.max(0, Math.min(90, Math.round(Number(reservePctInput) || 15))),
+      })
+      setUsage(updated)
+      setBudgetNotice('Đã lưu ngân sách sử dụng AI.')
+      window.dispatchEvent(new Event('papa:ai-usage-refresh'))
+      window.dispatchEvent(new Event('papa:rpd-refresh'))
+    } catch (err) {
+      setBudgetNotice(err instanceof Error ? err.message : 'Chưa lưu được ngân sách AI.')
+    } finally {
+      setSavingBudget(false)
+    }
+  }
+
   const shownJobs = jobs
     ? filter === 'all'
       ? jobs
       : jobs.filter((job) => job.kind === filter)
     : undefined
 
-  const rpdPct = rpd && rpd.dailyBudget > 0 ? Math.min(1, rpd.usedToday / rpd.dailyBudget) : 0
-  const rpdTone = rpdPct >= 0.9 ? 'danger' : rpdPct >= 0.7 ? 'warn' : 'primary'
+  const usagePct = usage ? Math.min(1, Math.max(0, usage.utilizationPct / 100)) : 0
+  const usageTone = usagePct >= 0.9 ? 'danger' : usagePct >= 0.7 ? 'warn' : 'primary'
+  const primaryKpiLabel = !usage
+    ? 'Hôm nay'
+    : usage.effectiveMode === 'spend_usd'
+      ? 'Chi phí ước tính'
+      : usage.effectiveMode === 'tokens'
+        ? 'Token đã dùng'
+        : usage.effectiveMode === 'unlimited'
+          ? 'Chạy cục bộ'
+          : 'Lượt gọi hôm nay'
+  const primaryKpiValue = !usage
+    ? '0'
+    : usage.effectiveMode === 'spend_usd'
+      ? `$${usage.estimatedCostUsdToday.toFixed(2)}/$${usage.dailySpendLimitUsd.toFixed(2)}`
+      : usage.effectiveMode === 'tokens'
+        ? `${formatCompactTokens(usage.totalTokensToday)}/${formatCompactTokens(usage.dailyTokenLimit)}`
+        : usage.effectiveMode === 'unlimited'
+          ? `${usage.usedToday} lượt`
+          : `${usage.usedToday}/${usage.dailyBudget}`
 
   return (
     <main className={embedded ? 'ops-page papa-canvas' : 'ops-page ops-fluid papa-canvas'}>
@@ -238,7 +324,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
           <div>
             <h1>Mục tiêu dài hạn &amp; Hoạt động nền</h1>
             <p className="papa-card-desc">
-              Theo dõi Standing Goals, hạn mức OpenRouter RPD, Watchers và nhật ký chặn nhiễu.
+              Theo dõi Standing Goals, ngân sách sử dụng AI, Watchers và nhật ký chặn nhiễu.
             </p>
           </div>
           <a className="secondary-link" href="/hop-thu">
@@ -249,54 +335,68 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
 
       <div className={embedded ? 'ops-grid-embedded' : 'ops-fluid-grid'}>
         <div className="papa-canvas">
-          {/* RPD Budget Pacer */}
-          {rpd && (
+          {/* Provider-agnostic AI Usage & Budget */}
+          {usage && (
             <section className="papa-card">
               <header className="papa-card-head">
                 <div>
-                  <h2 className="papa-section-title">Nhịp hạn mức AI hàng ngày (RPD)</h2>
+                  <h2 className="papa-section-title">Mức sử dụng &amp; Ngân sách AI</h2>
                   <p className="papa-card-desc">
-                    Tự động giữ {rpd.chatReservePct}% ({rpd.chatReserve} lượt) dự phòng cho hội
-                    thoại trực tiếp; phần còn lại dùng cho quét nền và 2-pass self-critic.
+                    Theo dõi linh hoạt cả API miễn phí (lượt/ngày), API trả phí (token và chi phí
+                    USD ước tính) lẫn mô hình Local. Luôn giữ {usage.chatReservePct}% cho chat trực
+                    tiếp.
                   </p>
                 </div>
                 <span
                   className={`papa-pill papa-pill-mono ${
-                    rpd.canRunBackgroundSweep ? 'papa-pill-primary' : 'papa-pill-warn'
+                    usage.canRunBackgroundSweep ? 'papa-pill-primary' : 'papa-pill-warn'
                   }`}
                 >
-                  {rpd.canRunBackgroundSweep ? 'Đang quét nền' : 'Đang giữ cho Chat'}
+                  {usage.canRunBackgroundSweep ? 'Đang quét nền' : 'Đang giữ cho Chat'}
                 </span>
               </header>
 
-              <div className="papa-kpi-grid">
+              <div className="papa-kpi-grid papa-kpi-grid-2x2">
                 <div className="papa-kpi-tile">
-                  <span className="papa-kpi-label">Đã dùng hôm nay</span>
+                  <span className="papa-kpi-label">{primaryKpiLabel}</span>
                   <strong
                     className="papa-kpi-value"
-                    data-tone={rpdTone === 'primary' ? undefined : rpdTone}
+                    data-tone={usageTone === 'primary' ? undefined : usageTone}
                   >
-                    {rpd.usedToday}/{rpd.dailyBudget}
+                    {primaryKpiValue}
                   </strong>
                 </div>
                 <div className="papa-kpi-tile">
-                  <span className="papa-kpi-label">Chat trực tiếp</span>
-                  <strong className="papa-kpi-value">{rpd.chatUsedToday}</strong>
+                  <span className="papa-kpi-label">Token hôm nay</span>
+                  <strong className="papa-kpi-value">
+                    {formatCompactTokens(usage.totalTokensToday)}
+                  </strong>
                 </div>
                 <div className="papa-kpi-tile">
-                  <span className="papa-kpi-label">Quét nền còn lại</span>
+                  <span className="papa-kpi-label">Chat / Nền</span>
+                  <strong className="papa-kpi-value">
+                    {usage.chatUsedToday} / {usage.backgroundUsedToday}
+                  </strong>
+                </div>
+                <div className="papa-kpi-tile">
+                  <span className="papa-kpi-label">Dự phòng chat</span>
                   <strong className="papa-kpi-value" data-tone="primary">
-                    {rpd.remainingBackground}
+                    {usage.chatReservePct}%
                   </strong>
                 </div>
               </div>
 
               <div className="papa-progress">
                 <div className="papa-progress-head">
-                  <span>Tiến độ sử dụng ({rpd.provider})</span>
+                  <span>
+                    {usage.provider}
+                    {usage.activeModel ? ` (${usage.activeModel})` : ''},{' '}
+                    {BILLING_TIER_LABEL[usage.billingTier]}
+                    {usage.pricingEstimated ? ', giá ước tính' : ''}
+                  </span>
                   <span className="papa-pill-mono">
                     Reset lúc{' '}
-                    {new Date(rpd.resetAtUtcIso).toLocaleTimeString('vi-VN', {
+                    {new Date(usage.resetAtUtcIso).toLocaleTimeString('vi-VN', {
                       hour: '2-digit',
                       minute: '2-digit',
                       timeZone: 'Asia/Ho_Chi_Minh',
@@ -307,11 +407,85 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                 <div className="papa-progress-track">
                   <div
                     className="papa-progress-fill"
-                    data-tone={rpdTone}
-                    style={{ transform: `scaleX(${rpdPct})` }}
+                    data-tone={usageTone}
+                    style={{ transform: `scaleX(${usagePct})` }}
                   />
                 </div>
               </div>
+
+              <details className="papa-details">
+                <summary>Tùy chỉnh ngân sách AI ({BUDGET_MODE_LABEL[usage.budgetMode]})</summary>
+                <form className="papa-budget-form" onSubmit={(e) => void handleSaveBudget(e)}>
+                  <label>
+                    <span>Chế độ giới hạn</span>
+                    <select
+                      aria-label="Chế độ giới hạn ngân sách AI"
+                      value={budgetModeInput}
+                      onChange={(e) => setBudgetModeInput(e.target.value as AiUsageBudgetMode)}
+                    >
+                      <option value="auto">Tự động theo API</option>
+                      <option value="spend_usd">Theo chi phí USD (Paid API)</option>
+                      <option value="requests">Theo lượt gọi/ngày (Free tier)</option>
+                      <option value="tokens">Theo token/ngày</option>
+                      <option value="unlimited">Không giới hạn (Local)</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Trần chi phí / ngày (USD)</span>
+                    <input
+                      type="number"
+                      min="0.01"
+                      max="1000"
+                      step="0.05"
+                      value={spendLimitInput}
+                      onChange={(e) => setSpendLimitInput(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>Trần lượt gọi / ngày</span>
+                    <input
+                      type="number"
+                      min="10"
+                      max="100000"
+                      step="10"
+                      value={reqLimitInput}
+                      onChange={(e) => setReqLimitInput(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>Trần token / ngày</span>
+                    <input
+                      type="number"
+                      min="10000"
+                      max="1000000000"
+                      step="10000"
+                      value={tokenLimitInput}
+                      onChange={(e) => setTokenLimitInput(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>Giữ cho Chat (%)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="90"
+                      step="5"
+                      value={reservePctInput}
+                      onChange={(e) => setReservePctInput(e.target.value)}
+                    />
+                  </label>
+                  <div className="papa-row-actions">
+                    <button type="submit" disabled={savingBudget}>
+                      {savingBudget ? 'Đang lưu…' : 'Lưu ngân sách'}
+                    </button>
+                  </div>
+                </form>
+                {budgetNotice && (
+                  <p role="status" className="papa-alert papa-alert-success">
+                    {budgetNotice}
+                  </p>
+                )}
+              </details>
             </section>
           )}
 

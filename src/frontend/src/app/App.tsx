@@ -201,10 +201,14 @@ function AppContent() {
     void import('../shared/proactive/api').then(({ runDemoScenario }) =>
       runDemoScenario(id).then(() => {
         window.dispatchEvent(new Event('papa:briefing-refresh'))
+        window.dispatchEvent(new Event('papa:goals-refresh'))
+        window.dispatchEvent(new Event('papa:conversations-refresh'))
         window.dispatchEvent(new Event('papa:attention-refresh'))
         window.dispatchEvent(new Event('papa:study-refresh'))
         window.dispatchEvent(new Event('papa:expenses-refresh'))
         window.dispatchEvent(new Event('papa:calendar-refresh'))
+        window.dispatchEvent(new Event('papa:outbound-refresh'))
+        window.dispatchEvent(new Event('papa:ai-usage-refresh'))
         navigate('/')
         const nextCanvas =
           id === 'study-calendar-triage'

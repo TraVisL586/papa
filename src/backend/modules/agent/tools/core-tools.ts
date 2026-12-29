@@ -16,8 +16,13 @@ import {
   listGoals,
   updateGoal,
 } from '../../proactive/goals.ts'
+import { TASK_MEMORY_FIELDS, type TaskMemoryField } from '../adaptive/task-memory.ts'
+import type { createAdaptiveRepository } from '../memory/adaptive-repository.ts'
 import { listUpcomingDeadlines } from '../../study/service.ts'
 import { runWatcherById } from '../../proactive/watchers.ts'
+
+const MEMORY_SECRET_PATTERN =
+  /(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AIza[0-9A-Za-z_-]{10,}|bearer\s+\S{8,}|\b(?:otp|m[ãa]\s*x[áa]c\s*(?:minh|nh[ậa]n)|password|m[ậa]t\s*kh[ẩa]u|cccd|cmnd|private\s*key|s[ốo]\s*t[àa]i\s*kho[ảa]n|stk)\b)/i
 
 export type CoreToolsContext = {
   pool: Pool | null
@@ -25,6 +30,7 @@ export type CoreToolsContext = {
   ownerId: string
   signal: AbortSignal
   emitWidget: (widget: GenerativeWidget) => void
+  adaptiveRepo?: ReturnType<typeof createAdaptiveRepository>
   appointments?: {
     listUpcoming?: (ownerId: string) => Promise<unknown[]>
   }
@@ -657,6 +663,78 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
         }
         emitWidget(parsed.data)
         return { ok: true, widgetId: parsed.data.id, type: parsed.data.type }
+      },
+    }),
+
+    memory_manage: tool({
+      description:
+        'List, remember/update, or forget durable user preferences across conversations (transport, origin, communication_style, routine, study.focus_hours, study.courses, finance.savings_goal). Never stores secrets, OTPs, API keys, or passwords. Always respects AI Memory privacy toggle.',
+      inputSchema: z.object({
+        action: z.enum(['list', 'remember', 'forget']),
+        field: z.enum(TASK_MEMORY_FIELDS).optional(),
+        value: z.string().trim().min(1).max(160).optional(),
+        quote: z.string().trim().min(1).max(240).optional(),
+      }),
+      execute: async ({ action, field, value, quote }) => {
+        const repo = ctx.adaptiveRepo
+        if (!repo) {
+          return { ok: false, memoryEnabled: false, note: 'Bộ nhớ dài hạn chưa sẵn sàng.' }
+        }
+        const enabled = await repo.isMemoryEnabled(ownerId)
+        if (!enabled) {
+          return {
+            ok: false,
+            memoryEnabled: false,
+            note: 'AI Memory đang tắt; PAPA không đọc hoặc lưu bộ nhớ dài hạn.',
+          }
+        }
+        if (action === 'list') {
+          const items = await repo.listLearnedPreferences(ownerId)
+          return { ok: true, memoryEnabled: true, count: items.length, items }
+        }
+        if (!field) {
+          return { ok: false, error: 'field is required for remember/forget' }
+        }
+        if (action === 'forget') {
+          const removed = await repo.deleteLearnedPreference(ownerId, field)
+          return { ok: true, memoryEnabled: true, field, deleted: removed.deleted }
+        }
+        if (!value) {
+          return { ok: false, error: 'value is required for remember' }
+        }
+        if (MEMORY_SECRET_PATTERN.test(value) || (quote && MEMORY_SECRET_PATTERN.test(quote))) {
+          return {
+            ok: false,
+            code: 'secret-rejected',
+            error:
+              'Không lưu API key, mật khẩu, mã OTP hoặc thông tin nhạy cảm vào bộ nhớ dài hạn.',
+          }
+        }
+        const grant = await repo.readMemoryGrant(ownerId)
+        if (!grant) {
+          return {
+            ok: false,
+            memoryEnabled: false,
+            note: 'AI Memory đang tắt; không thể lưu sở thích mới.',
+          }
+        }
+        const saved = await repo.writeTaskMemory(
+          {
+            ownerId,
+            field: field as TaskMemoryField,
+            value,
+            evidence: { quote: quote ?? value },
+          },
+          grant,
+        )
+        return {
+          ok: true,
+          memoryEnabled: true,
+          field,
+          value,
+          saved: saved.saved,
+          version: saved.version,
+        }
       },
     }),
   }

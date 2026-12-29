@@ -253,6 +253,7 @@ export function CommandBar({
     >
       <button
         type="button"
+        tabIndex={-1}
         className="papa-dialog-scrim"
         aria-label="Đóng thanh lệnh nhanh"
         onClick={onClose}
@@ -270,6 +271,7 @@ export function CommandBar({
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault()
+                e.stopPropagation()
                 onClose()
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault()

@@ -47,16 +47,24 @@ function safeInternalRoute(url: string | null | undefined): string | null {
   if (!url) return null
   const trimmed = url.trim()
   if (!/^\/(?![/\\])/.test(trimmed) || /[\\\r\n\t\0]/.test(trimmed)) return null
-  const pathOnly = trimmed.split(/[?#]/)[0] ?? ''
-  if (
-    pathOnly === '/' ||
-    ALLOWED_ROUTE_PREFIXES.some(
-      (prefix) => pathOnly === prefix || pathOnly.startsWith(`${prefix}/`),
-    )
-  ) {
-    return trimmed
+  const rawPath = trimmed.split(/[?#]/)[0] ?? ''
+  if (rawPath.split('/').some((seg) => seg === '..' || seg === '.')) return null
+  try {
+    const parsed = new URL(trimmed, 'http://papa.local')
+    if (parsed.origin !== 'http://papa.local') return null
+    const pathname = parsed.pathname
+    if (
+      pathname === '/' ||
+      ALLOWED_ROUTE_PREFIXES.some(
+        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+      )
+    ) {
+      return `${pathname}${parsed.search}${parsed.hash}`
+    }
+    return null
+  } catch {
+    return null
   }
-  return null
 }
 
 function safeExternalUrl(url: string | null | undefined): string | null {

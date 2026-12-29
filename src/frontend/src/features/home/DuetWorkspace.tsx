@@ -61,11 +61,20 @@ export function DuetWorkspace({
   const setTab = useCallback(
     (next: CanvasTab | null) => {
       setWorkbenchTab(next)
-      onWorkbenchChange?.(next)
       if (next && next !== 'briefing') onSelectCanvas(next)
     },
-    [onSelectCanvas, onWorkbenchChange],
+    [onSelectCanvas],
   )
+
+  useEffect(() => {
+    onWorkbenchChange?.(workbenchTab)
+  }, [onWorkbenchChange, workbenchTab])
+
+  useEffect(() => {
+    return () => {
+      onWorkbenchChange?.(null)
+    }
+  }, [onWorkbenchChange])
 
   useEffect(() => {
     const onSelect = (event: Event) => {
@@ -75,14 +84,17 @@ export function DuetWorkspace({
     }
     const onOpenBriefing = () => setTab('briefing')
     const onToggle = () => {
-      setWorkbenchTab((prev) => {
-        const next = prev ? null : activeCanvas || 'briefing'
-        onWorkbenchChange?.(next)
-        return next
-      })
+      setWorkbenchTab((prev) => (prev ? null : activeCanvas || 'briefing'))
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && workbenchTab) setTab(null)
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        !document.querySelector('dialog[open]') &&
+        workbenchTab
+      ) {
+        setTab(null)
+      }
     }
     window.addEventListener('papa:select-canvas', onSelect)
     window.addEventListener('papa:open-briefing', onOpenBriefing)
@@ -94,7 +106,7 @@ export function DuetWorkspace({
       window.removeEventListener('papa:toggle-workbench', onToggle)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [activeCanvas, onWorkbenchChange, setTab, workbenchTab])
+  }, [activeCanvas, setTab, workbenchTab])
 
   function renderWorkbench(tab: CanvasTab) {
     if (tab === 'briefing') {

@@ -90,6 +90,7 @@ const expectedMigrations = [
   '040_papa_v2_core.sql',
   '041_papa_v3_proactive_os.sql',
   '042_papa_v3_rpd_budget.sql',
+  '043_papa_ai_usage_budget.sql',
 ]
 
 // 1. Clean DB run + idempotency + --status verification against real migrations/
@@ -190,7 +191,8 @@ await withTempDatabase(async (dbUrl) => {
             to_regclass('public.standing_goals') AS standing_goals_table,
             to_regclass('public.outbound_channels') AS outbound_channels_table,
             to_regclass('public.os_notification_events') AS os_notification_events_table,
-            to_regclass('public.llm_rpd_usage') AS llm_rpd_usage_table`,
+            to_regclass('public.llm_rpd_usage') AS llm_rpd_usage_table,
+            to_regclass('public.owner_ai_usage_budgets') AS owner_ai_usage_budgets_table`,
   )
   assert.ok(authTable?.attempts_table)
   assert.ok(authTable?.life_signals_table)
@@ -202,6 +204,16 @@ await withTempDatabase(async (dbUrl) => {
   assert.ok(authTable?.outbound_channels_table)
   assert.ok(authTable?.os_notification_events_table)
   assert.ok(authTable?.llm_rpd_usage_table)
+  assert.ok(authTable?.owner_ai_usage_budgets_table)
+
+  const { rows: usageCols } = await queryDb(
+    dbUrl,
+    `SELECT column_name FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'llm_rpd_usage'
+       AND column_name = ANY($1::text[])`,
+    [['prompt_tokens', 'completion_tokens', 'estimated_cost_usd']],
+  )
+  assert.equal(usageCols.length, 3)
 
   const { rows: v3Indexes } = await queryDb(
     dbUrl,
@@ -394,6 +406,18 @@ try {
         const rpd = await app.inject('/api/proactive/rpd-budget')
         assert.equal(rpd.statusCode, 200)
         assert.equal(typeof rpd.json().dailyBudget, 'number')
+        const aiUsage = await app.inject('/api/proactive/ai-usage')
+        assert.equal(aiUsage.statusCode, 200)
+        assert.equal(typeof aiUsage.json().dailySpendLimitUsd, 'number')
+        assert.equal(typeof aiUsage.json().effectiveMode, 'string')
+        const patchedUsage = await app.inject({
+          method: 'PATCH',
+          url: '/api/proactive/ai-usage',
+          payload: { budgetMode: 'spend_usd', dailySpendLimitUsd: 2.5, chatReservePct: 20 },
+        })
+        assert.equal(patchedUsage.statusCode, 200, patchedUsage.body)
+        assert.equal(patchedUsage.json().effectiveMode, 'spend_usd')
+        assert.equal(patchedUsage.json().dailySpendLimitUsd, 2.5)
         const convos = await app.inject('/api/chat/conversations')
         assert.equal(convos.statusCode, 200)
         assert.deepEqual(convos.json().conversations, [])

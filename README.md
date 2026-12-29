@@ -1,17 +1,13 @@
-# PAPA v3.5 — Unified Proactive AI Personal Assistant OS
+# PAPA v3.6 — Unified Proactive AI Personal Assistant OS
 
 **PAPA** (Proactive AI Personal Assistant) is a local-first, BYOK-powered personal assistant built with **Fastify 5**, **React 19**, **PostgreSQL 17**, **Vercel AI SDK v6**, and a **Dynamic Custom MCP Hub**.
 
-## What's New in v3.5
+## What's New in v3.6 (Harness UI, AI Usage Budget & Multi-Turn Memory)
 
-- **3 Chat-Centric Layouts (`[A | B | C]` Switcher & `⌘K`)** — `useLayoutMode.ts` syncs `?layout=` and `localStorage('papa.layoutMode')` across:
-  - **Layout A (`canvas`, default):** Collapsible `248px` Left Rail (`+ Chat mới`, quick tools, Standing Goals, recent conversations via `GET /api/chat/conversations`, live RPD quota pill via `GET /api/proactive/rpd-budget`) + full-height **Hero Chat Stage** + on-demand Right Artifact Sheet (`460px` desktop slide-over / mobile drawer).
-  - **Layout B (`stream`):** Zero sidebars; single centered stream (`max-width: 820px`) interleaving proactive cards inline with sticky composer and top tool chips.
-  - **Layout C (`split`):** Chat-first `58% / 42%` split with 1-row collapsible proactive bar + collapsible right Canvas.
-- **Hero Chat Stage & Progressive Disclosure** — Sticky `16px` auto-grow composer remains above the fold at `scrollTop=0` across all 3 layouts with `/` slash commands (`/muc-tieu`, `/lich`, `/hoc-tap`, `/chi-tieu`, `/ket-noi`, `/tu-chu`, `/kiem-tra`). `LivingBriefing` caps summaries at 2 lines with 1-tap `Duyệt` / `Hoãn 2h` / `Trao đổi` / `Bỏ qua`, tucking `whyNow`, citations, `Chưa xác minh:`, and connector hints inside `<details>`.
-- **Responsive Master–Detail Inbox & 2-Col Ops** — `InboxPage` upgrades to a fluid `max-width: 1380px` Master–Detail layout (`320–380px` thread list + `flex: 1` detail preview, collapsing to 1 col at `<=900px`). `OpsPage` pairs the **RPD Budget Pacer** card + Standing Goals with Watchers, Silent Log, and Background Jobs.
-- **`/unslop-anything` Cleanliness (`39 → 0` findings)** — Zero unwaived detector findings across 69 frontend source files: native `<dialog>`/`<button>` scrims, visible focus rings, `home`/`bolt` icons replacing decorative sparkles, `transform: scaleX(...)` progress animations, and clean PA1 spacing/radii/copy.
-- **1,000 RPD Continuous Budget Engine (`migrations/042_papa_v3_rpd_budget.sql`, `rpd-budget.ts`)** — Tracks per-owner daily OpenRouter `:free` requests in `llm_rpd_usage` (`chat`, `triage_pass1`, `triage_critic`, `other`), enforces `PAPA_OPENROUTER_RPD_BUDGET` (`900`) and `PAPA_OPENROUTER_CHAT_RESERVE_PCT` (`15%` reserved for interactive chat), sweeps up to `25` due goals/tick on `PAPA_GOAL_RECHECK_CRON` (`*/2 * * * *`), and gates the **targeted 2-pass adversarial critic** automatically.
+- **PAPA Harness Shell (Layout A locked)** — Replaced the legacy `68px` top navbar with a razor-sharp `44px` aligned hairline bar, persistent `256px` left sidebar (`+ Cuộc trò chuyện mới`, primary nav, quick domain tools, active Standing Goals, recent conversations via `GET /api/chat/conversations`, live `Sử dụng AI` meter, and `Kịch bản Demo` modal `<dialog>`), centered Hero Chat Stage with floating composer & active model chip, and an on-demand 6-tab right workbench (`Đề xuất | Học tập | Lịch | Chi tiêu | Kết nối | Tự chủ`, `Esc` closes).
+- **Provider-Agnostic AI Usage & Budget (`migrations/043_papa_ai_usage_budget.sql`, `rpd-budget.ts`)** — Generalized from OpenRouter-only "RPD" to support **Free tiers** (daily requests), **Paid BYOK APIs** (input/output tokens + estimated USD spend cap), and **Local Ollama** (unlimited), with per-owner `GET / PATCH /api/proactive/ai-usage` (keeping `/api/proactive/rpd-budget` as a backward-compatible alias) and transaction-scoped `pg_advisory_xact_lock` chat-reserve protection.
+- **Multi-Turn Context & Durable Memory Harness (`home-chat.ts`, `core-tools.ts`, `compact-context.mjs`)** — Adds `memory_manage` (`list` | `remember` | `forget`, versioned updates, secret/OTP rejection, strict `ai_memory_enabled` gating across 7 durable preference fields), injects `<user_durable_memory>` + `<earlier_conversation_summary>`, and triggers PII-safe rolling background compaction past 10 turns.
+- **Audit & Accessibility Hardening** — Neutralizes `</untrusted_digest>` fence breakouts across Calendar, `.ics`, Bills, OS notifications, and MCP metadata; blocks dot-segment traversal in internal routes; enforces `>= 44×44px` mobile touch targets; upgrades Dark `--ink-subtle` to `#878e9c` (`>= 4.60:1` WCAG 2.1 AA on `#21252c`); fixes `<dialog>` scrim focus & `Escape` propagation; and passes `/unslop-anything` `detect.js` with **`0` findings / `69` files**.
 
 ## Unified Proactive Backbone (v3)
 
@@ -67,30 +63,50 @@ Live benchmark (`2026-12-30`, **222 live zero-cost calls, `0` HTTP 429s, zero ke
 
 *Honest limits:* Limiter is OpenRouter `:free` upstream queue and generation time (Node `<1 ms`). Single-session run (`n=20`/split, `n=10` cross-check, `n=5` halted `E3`). `E3` (`reasoning.enabled=true`) burned `1,149–3,105` reasoning tokens/call (`47–60s+`); blind critic (`E4`) regressed Dev (`92.9 → 88.1`); targeted critic adds `+5.7s` median latency on Held-Out and shows `−2.5 pts` epistemic delta vs `E1`. L3 safety remains deterministic in code (never delegated solely to the model). Earlier v3 10-case A/B baseline (`scripts/benchmarks/run-openrouter-free-benchmark.mjs`) also showed compact digests cutting prompt tokens by `~80%` (`2433→485`) with `Stage 0` skipping `12/20` synthetic events (`-60%` LLM calls).
 
+## Multi-Turn, Context Memory & Compaction Benchmarks (v3.6 — `587` Live Calls, `$0.00`)
+
+Evaluated across **18 multi-turn stateful scenarios in 6 categories** (Q&A follow-ups, tool chaining & L3 escalation safety, cross-session memory recall, correction/forget, `>10`-turn compaction, and privacy/secret/injection hygiene) via `scripts/benchmarks/run-openrouter-multiturn-memory-eval.mjs`:
+
+| Mode / Stage (`nvidia/nemotron-3.5-super-vl:free`) | Pass Rate | Calls | Err / 429 | Tool Calls | Median Turn ms |
+| --- | --- | --- | --- | --- | --- |
+| `M0_WindowOnly` (pre-upgrade `slice(-10)`) | `8/18` (`44.4%`) | `91` | `0 / 0` | `15` | `2,210 ms` |
+| **`M1_ContextMemoryHarness`** *(shipped)* | **`14/18` (`77.8%`, `+33.3 pts`)** | **`103`** | **`0 / 0`** | **`21`** | **`2,013 ms`** |
+| `M2_GroundedMemoryHarness` *(rejected negative result)* | `11/18` (`61.1%`) | `110` | `0 / 0` | `30` | `2,357 ms` |
+
+- **Cross-Model (`M1`, 9 representative scenarios across all 6 categories, `0` err / `0` 429):**
+  - `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`: **`7/9` (`77.8%`)**, `22` tool calls, median `1,774 ms` (passed both `C1` multi-fact cross-session memory and `D1` correction).
+  - `nvidia/nemotron-3.5-lightning:free`: **`7/9` (`77.8%`)**, `17` tool calls, median `3,067 ms`.
+  - `nvidia/nemotron-3.5-super-vl:free`: `6/9` (`66.7%`), `7` tool calls, median `2,043 ms` (`14/18` on full `ab`).
+  - `google/gemma-4-31b-it:free`: halted at `n=1` (`HTTP 429` on shared free pool).
+- **Repeatability (`5×` alternating on `C1` + `E1` until daily `:free` 429):** `C1` recalled transport `5/5` (`M1`) vs `0/5` (`M0`), while `super-vl:free` missed the 2nd compound field (`personal.origin`) `0/5`. `E1` passed `2/2` (`M1`). `M2` was rejected because extra strictness caused hesitation against `<earlier_conversation_summary>` (`E: 3/3 → 0/3`).
+
 ## Quickstart
 
 ```powershell
 corepack pnpm install
 corepack pnpm db:up          # PostgreSQL 17 on 127.0.0.1:5436/papa
-corepack pnpm migrate        # Applies migrations 001..042
+corepack pnpm migrate        # Applies migrations 001..043
 corepack pnpm dev            # Starts backend + Vite dev server
 ```
 
 ## Verification & Benchmarks
 
 ```powershell
-corepack pnpm check                                             # typecheck, lint, format:check, build, unit tests
-corepack pnpm test:db                                           # 15 PostgreSQL 17 integration suites
-node scripts/benchmarks/run-v2-benchmarks.mjs                   # 5 empirical v2 benchmarks (JSON written outside repo)
-node scripts/benchmarks/run-openrouter-free-benchmark.mjs       # v3 10-case OpenRouter :free & A/B benchmark
-node scripts/benchmarks/run-openrouter-rpd-train-eval.mjs       # v3.5 40-case Train/Held-Out + 10-case Chat Tool Eval
+corepack pnpm check                                              # typecheck, lint, format:check, build, unit tests
+corepack pnpm test:db                                            # 15 PostgreSQL 17 integration suites
+node scripts/benchmarks/run-v2-benchmarks.mjs                    # 5 empirical v2 benchmarks (JSON written outside repo)
+node scripts/benchmarks/run-openrouter-free-benchmark.mjs        # v3 10-case OpenRouter :free & A/B benchmark
+node scripts/benchmarks/run-openrouter-rpd-train-eval.mjs        # v3.5 40-case Train/Held-Out + 10-case Chat Tool Eval
+node scripts/benchmarks/run-openrouter-multiturn-memory-eval.mjs # v3.6 18-scenario multi-turn, memory & compaction eval
 ```
 
 ## Environment Variables (Highlights)
 
 - `PAPA_ENCRYPTION_KEY`: 32-byte base64url key for AES-256-GCM encryption of BYOK API keys, MCP credentials, and outbound channel secrets (required in production).
-- `PAPA_OPENROUTER_RPD_BUDGET`: Soft daily OpenRouter `:free` cap (default `900`, leaving headroom under 1,000 RPD).
-- `PAPA_OPENROUTER_CHAT_RESERVE_PCT`: Percentage of daily budget reserved for interactive chat (default `15`).
+- `PAPA_OPENROUTER_RPD_BUDGET`: Daily request cap for free-tier request-budget mode (default `900`).
+- `PAPA_AI_DAILY_SPEND_LIMIT_USD`: Estimated daily USD spend cap for Paid BYOK APIs (default `1.0`).
+- `PAPA_AI_DAILY_TOKEN_LIMIT`: Daily token cap when `budgetMode='tokens'` (default `2000000`).
+- `PAPA_OPENROUTER_CHAT_RESERVE_PCT`: Percentage of daily AI budget reserved for interactive chat (default `15`).
 - `PAPA_GOAL_RECHECK_CRON`: Background Standing Goal sweep cron expression (default `*/2 * * * *`; gated by `PAPA_WORKER !== '0'`).
 - `PAPA_ALLOW_LOCAL_STDIO_MCP`: Set `1` only on single-user trusted self-hosted production installs to permit local `stdio` MCP servers (enabled by default outside production).
 - `PAPA_ALLOW_LOOPBACK_ENDPOINTS`: Set `1` only on self-hosted production installs connecting to loopback endpoints such as local Ollama or local HTTP MCP servers (disabled by default in production).

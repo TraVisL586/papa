@@ -138,7 +138,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   registerPersonalProfile(app, guest, pool, undefined, { includeLearnedRoute: false })
   registerLearnedPreferences(app, guest, pool, sharedRepo, undefined)
 
-  registerUnifiedHomeChat(app, guest, pool, { boss })
+  registerUnifiedHomeChat(app, guest, pool, { boss, requireAccount: auth.enabled })
 
   app.get('/api/health', async () => ({ status: 'ok', version: '3.0.0' }))
   app.get('/favicon.ico', async (_request, reply) => {

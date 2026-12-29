@@ -360,6 +360,7 @@ export function ChatHome({
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       window.dispatchEvent(new Event('papa:goals-refresh'))
       window.dispatchEvent(new Event('papa:conversations-refresh'))
+      window.dispatchEvent(new Event('papa:ai-usage-refresh'))
       window.dispatchEvent(new Event('papa:rpd-refresh'))
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -398,6 +399,7 @@ export function ChatHome({
       }
       if (e.key === 'Escape') {
         e.preventDefault()
+        e.stopPropagation()
         setInput('')
         return
       }
@@ -556,7 +558,7 @@ export function ChatHome({
               disabled={busy}
               role="combobox"
               aria-expanded={slashOpen}
-              aria-controls="papa-slash-listbox"
+              aria-controls={slashOpen ? 'papa-slash-listbox' : undefined}
               aria-activedescendant={slashOpen ? `papa-slash-opt-${slashIndex}` : undefined}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -580,7 +582,7 @@ export function ChatHome({
                 <button
                   type="button"
                   className="harness-model-chip"
-                  data-ready={byokReady ? 'true' : 'false'}
+                  data-ready={byokReady === false ? 'false' : 'true'}
                   onClick={openHub}
                   title="Cấu hình nhà cung cấp AI & BYOK"
                 >

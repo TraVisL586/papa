@@ -88,12 +88,19 @@ export { redactSensitiveNotificationText, ingestOsNotifications } from './os-not
 
 export {
   readRpdBudgetConfig,
+  readOwnerBudgetSettings,
+  updateOwnerAiUsageBudget,
+  estimateModelUsageCost,
   getUtcDateString,
   getNextUtcMidnightIso,
   recordLlmRpdUsage,
+  recordLlmUsageTokens,
   getOwnerRpdBudgetStatus,
+  getOwnerAiUsageBudgetStatus,
   canConsumeBackgroundRpd,
+  tryReserveBackgroundRpd,
   type LlmRpdPurpose,
+  type OwnerBudgetSettings,
 } from './rpd-budget.ts'
 
 export { registerProactiveSse, type RegisterProactiveSseOptions } from './sse.ts'

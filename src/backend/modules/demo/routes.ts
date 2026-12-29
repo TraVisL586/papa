@@ -377,16 +377,14 @@ async function seedDemoInboxAndConversations(client: PoolClient, ownerId: string
         JSON.stringify({
           answer:
             '**[Mô phỏng]** Mình đối chiếu lịch học `.ics` và lịch cá nhân:\n\n- **CS329 Lab 3** còn khoảng **18 giờ** (hạn ngày mai 18:00).\n- Tối nay có **Họp nhóm Đồ án** đến 19:00, nên khung tập trung tốt nhất là **19:30–21:00**.\n- Chưa xác minh được thời lượng bài lab vì chưa nối Moodle WebService.',
-          provider: 'openrouter',
-          model: 'nvidia/nemotron-3.5-super-vl:free',
-          latencyMs: 1420,
+          provider: 'sandbox',
+          model: 'mô phỏng',
         }),
         JSON.stringify({
           answer:
             '**[Mô phỏng]** Tình hình chi tiêu tháng này:\n\n- Đã chi **4.400.000đ / 5.000.000đ** (**88%** hạn mức).\n- Còn hóa đơn **Internet & Điện phòng trọ (480.000đ)** đến hạn trong **2 ngày**.\n- Nếu thanh toán khoản này, bạn sẽ còn lại **120.000đ** cho các ngày còn lại của tháng.',
-          provider: 'openrouter',
-          model: 'nvidia/nemotron-3.5-super-vl:free',
-          latencyMs: 1280,
+          provider: 'sandbox',
+          model: 'mô phỏng',
         }),
       ],
     )

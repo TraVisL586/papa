@@ -956,15 +956,30 @@
   box-shadow: var(--focus-ring);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 1023px), (pointer: coarse) {
   .harness-icon-btn,
   .harness-composer-tool,
-  .harness-send-btn {
-    min-width: 38px;
-    min-height: 38px;
-    width: 38px;
-    height: 38px;
+  .harness-send-btn,
+  .harness-inline-add {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
   }
+  .harness-row,
+  .harness-row-compact,
+  .harness-new-chat,
+  .harness-tab,
+  .harness-model-chip {
+    min-height: 44px;
+  }
+  .harness-topbar .ambient-trigger {
+    min-height: 44px;
+    height: auto;
+  }
+}
+
+@media (max-width: 720px) {
   .harness-composer textarea {
     font-size: 16px;
   }
@@ -1013,4 +1028,85 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-pop);
+}
+
+.demo-modal-card .demo-drawer-head {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.demo-modal-card .demo-mission-list {
+  overflow-y: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  padding: 12px 16px;
+}
+
+.demo-modal-card .demo-drawer-footer {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* ---------- Provider-agnostic AI Usage Budget Details ---------- */
+.papa-details {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.papa-details summary {
+  cursor: pointer;
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+  list-style-position: inside;
+  user-select: none;
+  padding: 4px 2px;
+  border-radius: var(--radius-xs);
+}
+
+.papa-details summary:hover {
+  color: var(--ink-primary);
+}
+
+.papa-details summary:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.papa-budget-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 12px;
+  margin-top: 10px;
+  align-items: end;
+}
+
+.papa-budget-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.papa-budget-form input,
+.papa-budget-form select {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+}
+
+.papa-budget-form input:focus-visible,
+.papa-budget-form select:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.papa-kpi-grid-2x2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }

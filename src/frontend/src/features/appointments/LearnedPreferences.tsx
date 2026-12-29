@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 type LearnedPreference = {
   id: string
   field: string
-  group: 'shopping' | 'personal' | 'workshop'
+  group: 'shopping' | 'personal' | 'workshop' | 'study' | 'finance'
   label: string
   value: string
   version: number
@@ -17,6 +17,8 @@ const groupLabels: Record<LearnedPreference['group'], string> = {
   shopping: 'Mua sắm',
   personal: 'Cá nhân & Lịch',
   workshop: 'Sự kiện',
+  study: 'Học tập',
+  finance: 'Tài chính',
 }
 
 export function LearnedPreferences({ ready }: { ready: boolean }) {

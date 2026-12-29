@@ -58,6 +58,7 @@ export default function DemoMissionDrawer({
   const confirm = useConfirmDialog()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const closeBtnRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<DemoScenarioId | null>(null)
@@ -66,7 +67,10 @@ export default function DemoMissionDrawer({
     const dialog = dialogRef.current
     if (!dialog) return
     if (open) {
-      if (!dialog.open) dialog.showModal()
+      if (!dialog.open) {
+        dialog.showModal()
+        closeBtnRef.current?.focus()
+      }
     } else if (dialog.open) {
       dialog.close()
       window.setTimeout(() => triggerRef.current?.focus(), 0)
@@ -114,7 +118,9 @@ export default function DemoMissionDrawer({
   }
 
   async function handleReset() {
+    dialogRef.current?.close()
     setOpen(false)
+    triggerRef.current?.focus()
     const ok = await confirm({
       title: 'Đặt lại dữ liệu Demo?',
       body: 'Xóa mục tiêu, tín hiệu, hộp thư, hội thoại và kịch bản mẫu trong tài khoản sandbox demo@papa.local.',
@@ -173,6 +179,7 @@ export default function DemoMissionDrawer({
       >
         <button
           type="button"
+          tabIndex={-1}
           className="papa-dialog-scrim"
           aria-label="Đóng cửa sổ kịch bản Demo"
           onClick={() => setOpen(false)}
@@ -184,6 +191,7 @@ export default function DemoMissionDrawer({
               <p>Tài khoản cô lập demo@papa.local, 4 kịch bản thực tế</p>
             </div>
             <button
+              ref={closeBtnRef}
               type="button"
               className="harness-icon-btn"
               aria-label="Đóng"

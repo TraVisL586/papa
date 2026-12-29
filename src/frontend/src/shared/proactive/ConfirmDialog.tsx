@@ -71,6 +71,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
         >
           <button
             type="button"
+            tabIndex={-1}
             className="papa-dialog-scrim"
             aria-label="Đóng hộp thoại xác nhận"
             onClick={() => close(false)}

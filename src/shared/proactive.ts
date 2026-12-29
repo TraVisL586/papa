@@ -281,6 +281,35 @@ export const ActionSnoozeRequestSchema = z
   .strict()
 export type ActionSnoozeRequest = z.input<typeof ActionSnoozeRequestSchema>
 
+export const AI_USAGE_BUDGET_MODES = [
+  'auto',
+  'requests',
+  'spend_usd',
+  'tokens',
+  'unlimited',
+] as const
+export const AiUsageBudgetModeSchema = z.enum(AI_USAGE_BUDGET_MODES)
+export type AiUsageBudgetMode = z.infer<typeof AiUsageBudgetModeSchema>
+
+export const AI_USAGE_EFFECTIVE_MODES = ['requests', 'spend_usd', 'tokens', 'unlimited'] as const
+export const AiUsageEffectiveModeSchema = z.enum(AI_USAGE_EFFECTIVE_MODES)
+export type AiUsageEffectiveMode = z.infer<typeof AiUsageEffectiveModeSchema>
+
+export const AI_BILLING_TIERS = ['free', 'paid', 'local'] as const
+export const AiBillingTierSchema = z.enum(AI_BILLING_TIERS)
+export type AiBillingTier = z.infer<typeof AiBillingTierSchema>
+
+export const UpdateAiUsageBudgetSchema = z
+  .object({
+    budgetMode: AiUsageBudgetModeSchema.optional(),
+    dailyRequestLimit: z.number().int().min(10).max(100_000).optional(),
+    dailySpendLimitUsd: z.number().min(0.01).max(1000).optional(),
+    dailyTokenLimit: z.number().int().min(10_000).max(1_000_000_000).optional(),
+    chatReservePct: z.number().int().min(0).max(90).optional(),
+  })
+  .strict()
+export type UpdateAiUsageBudget = z.input<typeof UpdateAiUsageBudgetSchema>
+
 export const RpdBudgetStatusSchema = z
   .object({
     provider: z.string().trim().min(1).max(60),
@@ -294,9 +323,24 @@ export const RpdBudgetStatusSchema = z
     remainingBackground: z.number().int().nonnegative(),
     canRunBackgroundSweep: z.boolean(),
     resetAtUtcIso: z.string().datetime({ offset: true }),
+    activeModel: z.string().max(120).nullable().default(null),
+    billingTier: AiBillingTierSchema.default('free'),
+    budgetMode: AiUsageBudgetModeSchema.default('auto'),
+    effectiveMode: AiUsageEffectiveModeSchema.default('requests'),
+    promptTokensToday: z.number().int().nonnegative().default(0),
+    completionTokensToday: z.number().int().nonnegative().default(0),
+    totalTokensToday: z.number().int().nonnegative().default(0),
+    estimatedCostUsdToday: z.number().nonnegative().default(0),
+    dailySpendLimitUsd: z.number().positive().default(1),
+    dailyTokenLimit: z.number().int().positive().default(2_000_000),
+    utilizationPct: z.number().min(0).max(999).default(0),
+    pricingEstimated: z.boolean().default(true),
   })
   .strict()
 export type RpdBudgetStatus = z.infer<typeof RpdBudgetStatusSchema>
+
+export const AiUsageBudgetStatusSchema = RpdBudgetStatusSchema
+export type AiUsageBudgetStatus = RpdBudgetStatus
 
 export const ChatConversationSummarySchema = z
   .object({

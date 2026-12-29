@@ -87,7 +87,7 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogEntry[] = [
     ],
     fastModel: 'nvidia/nemotron-3.5-super-vl:free',
     notes:
-      'Một key truy cập nhiều model; đã benchmark 40 ca Train/Held-Out với nemotron-3.5-super-vl:free (1,000 RPD miễn phí).',
+      'Một key truy cập cả model miễn phí (:free) lẫn model trả phí (OpenAI, Claude, Gemini, DeepSeek). Đã benchmark với nemotron-3.5-super-vl:free.',
   },
   {
     id: 'ollama',
