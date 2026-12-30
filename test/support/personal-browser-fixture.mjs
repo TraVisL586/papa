@@ -20,6 +20,7 @@ process.env.PAPA_AI_PROVIDER = 'google'
 process.env.PAPA_AI_MODEL = 'qa-model'
 delete process.env.PAPA_HOME_DECISION
 process.env.GEMINI_DECISION_API_KEY = ''
+process.env.PAPA_DECISION_GATE = '0'
 process.env.HOST = '127.0.0.1'
 process.env.PAPA_STOCK_DEMO = '1'
 process.env.GOOGLE_CALENDAR_CLIENT_ID = 'local-fixture'

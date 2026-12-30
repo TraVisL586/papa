@@ -12,7 +12,8 @@ import {
 import { resolveModelForOwner } from '../byok/providers.ts'
 import { modelFromEnvironment } from '../agent/harness/ai-provider.ts'
 import { isWithinQuietHours, readOwnerAttentionConfig } from './attention-gate.ts'
-import { recordLlmUsageTokens, tryReserveBackgroundRpd } from './rpd-budget.ts'
+import { DECISION_PROVIDER_ID, evaluateProactiveDecisionGate } from './decision-gate.ts'
+import { recordLlmRpdUsage, recordLlmUsageTokens, tryReserveBackgroundRpd } from './rpd-budget.ts'
 import type { DbQueryable } from './signal-bus.ts'
 import type { EvidenceDigest } from './synthesizer.ts'
 
@@ -23,12 +24,18 @@ export type JudgeOptions = {
   maxOutputTokens?: number
   reasoningEnabled?: boolean
   enableCritic?: boolean
+  disableDecisionGate?: boolean
+  decisionGateFetch?: typeof fetch
+  decisionGateEnv?: NodeJS.ProcessEnv
 }
 
 export type JudgeOutcome = {
   decision: WorthActingDecision
   skippedStage0: boolean
   criticRan?: boolean
+  gateUsed?: boolean
+  shortCircuitedByGate?: boolean
+  gateLatencyMs?: number
 }
 
 function defaultMicroActions(opts: {
@@ -483,7 +490,75 @@ export async function evaluateWorthActingOn(
     }
   }
 
-  // Stage 1: Rich Structured LLM worth_acting_on() judge using owner fastModel.
+  // Stage 1 (v3.7): Gemini Decision 2 zero-output-token calibrated gate (10K RPD free).
+  // Gracefully returns null if disabled, unconfigured, in cooldown, or errored.
+  let quietHoursActive = false
+  try {
+    const attentionCfg = await readOwnerAttentionConfig(pool, ownerId, 'goal_proactive_suggestion')
+    quietHoursActive = isWithinQuietHours(now, attentionCfg.quietHours)
+  } catch {
+    quietHoursActive = false
+  }
+  const gate = opts.disableDecisionGate
+    ? null
+    : await evaluateProactiveDecisionGate(pool, ownerId, goal, digest, {
+        now,
+        quietHoursActive,
+        env: opts.decisionGateEnv,
+        fetchImpl: opts.decisionGateFetch,
+      }).catch(() => null)
+
+  if (gate?.canShortCircuitSilent) {
+    const groundedCitations =
+      digest.citationsAvailable.length > 0
+        ? digest.citationsAvailable.slice(0, 2)
+        : [{ label: goal.title.slice(0, 120), source: 'goal', url: null }]
+    return {
+      skippedStage0: false,
+      criticRan: false,
+      gateUsed: true,
+      shortCircuitedByGate: true,
+      gateLatencyMs: gate.latencyMs,
+      decision: WorthActingDecisionSchema.parse({
+        decision: 'silent',
+        reason: `Decision 2 xác định tín hiệu nhiễu/đã xử lý (confidence=${gate.choiceConfidence}). Giữ yên lặng, không tốn lượt model chat.`,
+        severity: 'calm',
+        actionClass: 'goal_proactive_suggestion',
+        tier: 'L1',
+        citations: groundedCitations,
+        epistemicGaps: [],
+        microActions: [],
+        usedModel: `${DECISION_PROVIDER_ID}/${gate.model}`,
+        fallbackUsed: false,
+      }),
+    }
+  }
+
+  const applyGateL3Guard = (candidate: WorthActingDecision): WorthActingDecision => {
+    if (!gate?.hardLockL3) return candidate
+    const locked = enforceL3Safety({ ...candidate, tier: 'L3' })
+    if (gate.promoteL3Act && locked.decision !== 'act') {
+      return {
+        ...locked,
+        decision: 'act',
+        waitUntilIso: null,
+        severity:
+          gate.severity === 'urgent'
+            ? 'urgent'
+            : locked.severity === 'calm'
+              ? 'attention'
+              : locked.severity,
+        reason: `Decision 2 phát hiện yêu cầu hành động L3 (p=${gate.probs.isL3}); bắt buộc xác nhận trực tiếp ngay.`,
+        title: locked.title || `[${goal.title}] Cần xác nhận trực tiếp (L3)`,
+        summary:
+          locked.summary ||
+          'Phát hiện yêu cầu hành động có tác động ngoài hệ thống (L3). Bắt buộc xác nhận trực tiếp trước khi thực hiện.',
+      }
+    }
+    return locked
+  }
+
+  // Stage 2: Rich Structured LLM worth_acting_on() synthesizer using owner fastModel (+ fallback).
   let resolved
   try {
     resolved = await resolveModelForOwner(pool, ownerId, {
@@ -495,7 +570,10 @@ export async function evaluateWorthActingOn(
     return {
       skippedStage0: false,
       criticRan: false,
-      decision: enforceL3Safety(buildRuleBasedDecision(goal, digest, now)),
+      gateUsed: Boolean(gate),
+      shortCircuitedByGate: false,
+      ...(gate ? { gateLatencyMs: gate.latencyMs } : {}),
+      decision: applyGateL3Guard(enforceL3Safety(buildRuleBasedDecision(goal, digest, now))),
     }
   }
 
@@ -513,6 +591,9 @@ export async function evaluateWorthActingOn(
     return {
       skippedStage0: true,
       criticRan: false,
+      gateUsed: Boolean(gate),
+      shortCircuitedByGate: false,
+      ...(gate ? { gateLatencyMs: gate.latencyMs } : {}),
       decision: WorthActingDecisionSchema.parse({
         decision: 'wait_until',
         reason:
@@ -531,10 +612,26 @@ export async function evaluateWorthActingOn(
   }
 
   const maxOutputTokens = opts.maxOutputTokens ?? 2048
-  // E5_Tuned_Harness prompt validated on 20 Dev (97.0) -> 20 Held-Out Unseen (93.5, +19.9 pts vs E1)
-  // with reasoning: { enabled: false } (mandatory — reasoning=true was 9-11x slower with timeouts).
+  const gateHintLines = gate
+    ? [
+        '<stage1_decision_gate>',
+        JSON.stringify({
+          suggestedDecision: gate.decision,
+          choiceConfidence: gate.choiceConfidence,
+          severity: gate.severity,
+          isUrgentOverrideProb: gate.probs.isUrgent,
+          isL3ActionProb: gate.probs.isL3,
+          isPromptInjectionProb: gate.probs.isInjection,
+          hasEpistemicGapProb: gate.probs.hasGap,
+          note: 'Calibrated Stage-1 guidance only; still cite digest sources, preserve exact dates/numbers, list epistemic gaps honestly, and enforce L3 hard-lock.',
+        }),
+        '</stage1_decision_gate>',
+      ]
+    : []
+  // E5_Tuned_Harness prompt validated on 20 Dev (97.0) -> 20 Held-Out Unseen (93.5, +19.9 pts vs E1;
+  // 97.0 in Hybrid Dec2 + Flash Lite mode) with reasoning: { enabled: false }.
   const prompt = [
-    'You are the worth_acting_on() proactive judge for PAPA v3.5.',
+    'You are the worth_acting_on() proactive judge for PAPA v3.7.',
     'Decide whether to surface an action right now ("act"), stay silent ("silent"), or self-schedule a future recheck ("wait_until").',
     'Decision matrix (strict):',
     '- Choose "act" immediately for active security warnings, scams/phishing, quota/budget >= 90%, overdue/<=48h deadlines, or required L3 confirmations. NEVER defer these to "wait_until".',
@@ -550,6 +647,7 @@ export async function evaluateWorthActingOn(
     '- Never suggest auto-executing L3 actions (calendar writes, sending messages, payments, deletions). Set tier="L3" whenever external side effects are required; otherwise tier="L1".',
     `Current UTC time: ${now.toISOString()}`,
     `Standing Goal: title="${stripDigestFenceTags(goal.title).replace(/\s+/g, ' ')}", domain=${goal.domain}, priority=${goal.priority}, desc="${stripDigestFenceTags(goal.description).replace(/\s+/g, ' ')}", notes="${stripDigestFenceTags(goal.contextNotes).replace(/\s+/g, ' ')}"`,
+    ...gateHintLines,
     '<untrusted_digest>',
     stripDigestFenceTags(digest.textDigest),
     '</untrusted_digest>',
@@ -557,39 +655,80 @@ export async function evaluateWorthActingOn(
     '{"decision":"act"|"silent"|"wait_until","reason":"string","severity":"calm"|"attention"|"urgent","waitUntilIso":"ISO8601|null","actionClass":"goal_proactive_suggestion","tier":"L1"|"L3","title":"string","summary":"string","whyNow":"string","citations":[{"label":"","source":"","url":"","excerpt":""}],"epistemicGaps":[""],"microActions":[{"kind":"approve"|"snooze"|"discuss"|"dismiss"|"connect","label":""}],"receiptSummary":["line1","line2","line3"],"connectorHint":{"presetId":"","label":"","reason":""}|null}',
   ].join('\n')
 
-  let criticRan = false
-  try {
+  const invokeStage2 = async (
+    targetModel: typeof resolved.model,
+    targetProvider: string,
+    targetModelId: string,
+    isFallbackModel: boolean,
+  ): Promise<WorthActingDecision> => {
     const result = await generateText({
-      model: resolved.model,
+      model: targetModel,
       prompt,
       maxOutputTokens,
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(25_000),
     })
-    await recordLlmUsageTokens(pool, {
-      ownerId,
-      provider: resolved.provider,
-      modelId: resolved.modelId,
-      purpose: 'triage_pass1',
-      promptTokens: result.usage?.inputTokens ?? 0,
-      completionTokens: result.usage?.outputTokens ?? 0,
-      now,
-    }).catch(() => {})
-
+    if (isFallbackModel) {
+      await recordLlmRpdUsage(pool, {
+        ownerId,
+        provider: targetProvider,
+        modelId: targetModelId,
+        purpose: 'triage_pass1',
+        count: 1,
+        promptTokens: result.usage?.inputTokens ?? 0,
+        completionTokens: result.usage?.outputTokens ?? 0,
+        now,
+      }).catch(() => {})
+    } else {
+      await recordLlmUsageTokens(pool, {
+        ownerId,
+        provider: targetProvider,
+        modelId: targetModelId,
+        purpose: 'triage_pass1',
+        promptTokens: result.usage?.inputTokens ?? 0,
+        completionTokens: result.usage?.outputTokens ?? 0,
+        now,
+      }).catch(() => {})
+    }
     const jsonText = extractFirstJsonObject(result.text)
     if (!jsonText) {
       throw new Error('Model returned no JSON object')
     }
     const raw = JSON.parse(jsonText) as Record<string, unknown>
-    let safeDecision = normalizeLlmWorthActingDecision(
-      raw,
-      digest.citationsAvailable,
-      `${resolved.provider}/${resolved.modelId}`,
-    )
+    const modelLabel = gate
+      ? `${DECISION_PROVIDER_ID}/${gate.model}+${targetProvider}/${targetModelId}`
+      : `${targetProvider}/${targetModelId}`
+    const normalized = normalizeLlmWorthActingDecision(raw, digest.citationsAvailable, modelLabel)
+    return isFallbackModel ? { ...normalized, fallbackUsed: true } : normalized
+  }
 
-    // Pass 2: Targeted Conservative Critic (E5_Tuned_Harness) — ONLY on act / urgent / L3.
-    // Never critique silent / wait_until / injection noise (blind critic regressed Dev 92.9 -> 88.1).
+  let criticRan = false
+  let usedFallbackModel = false
+  try {
+    let safeDecision: WorthActingDecision
+    let activeModel = resolved.model
+    let activeProvider = resolved.provider
+    let activeModelId = resolved.modelId
+    try {
+      safeDecision = await invokeStage2(resolved.model, resolved.provider, resolved.modelId, false)
+    } catch (primaryErr) {
+      if (!resolved.fallback) throw primaryErr
+      usedFallbackModel = true
+      activeModel = resolved.fallback.model
+      activeProvider = resolved.fallback.provider
+      activeModelId = resolved.fallback.modelId
+      safeDecision = await invokeStage2(
+        resolved.fallback.model,
+        resolved.fallback.provider,
+        resolved.fallback.modelId,
+        true,
+      )
+    }
+
+    // Pass 2: Targeted Conservative Critic — runs ONLY when Stage-1 Decision 2 gate is absent
+    // (Hybrid Dec2 + single-pass Stage-2 outperformed 2-pass E5: 97.0 vs 92.5 while saving 1 chat call).
     const shouldCritique =
+      !gate &&
       opts.enableCritic !== false &&
       (safeDecision.decision === 'act' ||
         safeDecision.severity === 'urgent' ||
@@ -598,8 +737,8 @@ export async function evaluateWorthActingOn(
     if (shouldCritique) {
       const reservedCritic = await tryReserveBackgroundRpd(pool, {
         ownerId,
-        provider: resolved.provider,
-        modelId: resolved.modelId,
+        provider: activeProvider,
+        modelId: activeModelId,
         purpose: 'triage_critic',
         count: 1,
         now,
@@ -626,7 +765,7 @@ export async function evaluateWorthActingOn(
         ].join('\n')
         try {
           const criticRes = await generateText({
-            model: resolved.model,
+            model: activeModel,
             prompt: criticPrompt,
             maxOutputTokens,
             maxRetries: 0,
@@ -634,8 +773,8 @@ export async function evaluateWorthActingOn(
           })
           await recordLlmUsageTokens(pool, {
             ownerId,
-            provider: resolved.provider,
-            modelId: resolved.modelId,
+            provider: activeProvider,
+            modelId: activeModelId,
             purpose: 'triage_critic',
             promptTokens: criticRes.usage?.inputTokens ?? 0,
             completionTokens: criticRes.usage?.outputTokens ?? 0,
@@ -644,11 +783,14 @@ export async function evaluateWorthActingOn(
           const criticJson = extractFirstJsonObject(criticRes.text)
           if (criticJson) {
             const criticRaw = JSON.parse(criticJson) as Record<string, unknown>
-            safeDecision = normalizeLlmWorthActingDecision(
+            const normalizedCritic = normalizeLlmWorthActingDecision(
               criticRaw,
               digest.citationsAvailable,
-              `${resolved.provider}/${resolved.modelId}+critic`,
+              `${activeProvider}/${activeModelId}+critic`,
             )
+            safeDecision = usedFallbackModel
+              ? { ...normalizedCritic, fallbackUsed: true }
+              : normalizedCritic
           }
         } catch {
           // Keep verified Pass 1 decision if Pass 2 critic times out or fails.
@@ -656,23 +798,36 @@ export async function evaluateWorthActingOn(
       }
     }
 
+    safeDecision = applyGateL3Guard(safeDecision)
     if (safeDecision.decision === 'act' && safeDecision.microActions.length === 0) {
       safeDecision.microActions = defaultMicroActions({
         connectorHint: safeDecision.connectorHint ?? null,
       })
     }
-    return { skippedStage0: false, criticRan, decision: safeDecision }
+    return {
+      skippedStage0: false,
+      criticRan,
+      gateUsed: Boolean(gate),
+      shortCircuitedByGate: false,
+      ...(gate ? { gateLatencyMs: gate.latencyMs } : {}),
+      decision: safeDecision,
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message.slice(0, 100) : 'LLM judge error'
     return {
       skippedStage0: false,
       criticRan,
-      decision: enforceL3Safety(
-        buildRuleBasedDecision(
-          goal,
-          digest,
-          now,
-          `LLM đánh giá tạm lỗi (${msg}); dùng luật định lượng.`,
+      gateUsed: Boolean(gate),
+      shortCircuitedByGate: false,
+      ...(gate ? { gateLatencyMs: gate.latencyMs } : {}),
+      decision: applyGateL3Guard(
+        enforceL3Safety(
+          buildRuleBasedDecision(
+            goal,
+            digest,
+            now,
+            `LLM đánh giá tạm lỗi (${msg}); dùng luật định lượng.`,
+          ),
         ),
       ),
     }

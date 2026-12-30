@@ -49,8 +49,13 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogEntry[] = [
     label: 'Google Gemini',
     requiresKey: true,
     defaultBaseUrl: null,
-    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro'],
-    fastModel: 'gemini-2.5-flash',
+    suggestedModels: [
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite-preview',
+      'gemini-2.5-flash',
+      'gemini-2.5-pro',
+    ],
+    fastModel: 'gemini-3.5-flash-lite',
     notes: 'Khởi đầu nhanh, miễn phí tier rộng, hỗ trợ streaming & tool calling tốt.',
   },
   {
@@ -649,6 +654,38 @@ export async function resolveModelForOwner(
     'byok-required',
     'Chưa có API key AI nào được cấu hình. Hãy mở Kết nối → BYOK để thêm key Gemini, OpenAI, Anthropic, OpenRouter hoặc Ollama.',
   )
+}
+
+export async function listOwnerGoogleApiKeys(
+  pool: Pool | null | undefined,
+  ownerId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string[]> {
+  if (!pool) return []
+  try {
+    const { rows } = await pool.query<{ id: string; api_key_ciphertext: string }>(
+      `SELECT id, api_key_ciphertext
+       FROM owner_ai_providers
+       WHERE owner_id = $1 AND provider = 'google' AND api_key_ciphertext IS NOT NULL
+       ORDER BY is_primary DESC, is_fallback DESC, updated_at DESC
+       LIMIT 5`,
+      [ownerId],
+    )
+    const keys: string[] = []
+    for (const row of rows) {
+      try {
+        const key = unsealOwnerSecret(ownerId, `byok:${row.id}`, row.api_key_ciphertext, env).trim()
+        if (key && !keys.includes(key)) keys.push(key)
+      } catch {
+        // Ignore entries that fail to unseal under the active encryption key.
+      }
+    }
+    return keys
+  } catch (err) {
+    const pgCode = (err as { code?: string })?.code
+    if (pgCode === '42P01') return []
+    throw err
+  }
 }
 
 export function prepareSecretForStorage(
