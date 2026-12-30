@@ -693,11 +693,11 @@ export async function getDecisionGateStatus(
   const billingTier: 'free' | 'paid' = env.PAPA_DECISION_BILLING_TIER === 'paid' ? 'paid' : 'free'
 
   let enabled = false
-  let model = env.PAPA_DECISION_MODEL?.trim() || DEFAULT_DECISION_MODEL
+  let model = (env.PAPA_DECISION_MODEL?.trim() || DEFAULT_DECISION_MODEL).slice(0, 120)
   try {
     const config = readDecisionGateConfig(env)
     enabled = config.enabled
-    model = config.model
+    model = config.model.slice(0, 120)
   } catch {
     enabled = false
   }

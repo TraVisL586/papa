@@ -1,6 +1,7 @@
 {
   "name": "papa",
   "version": "3.7.0",
+  "license": "MIT",
   "description": "PAPA — Local-first Proactive AI Personal Assistant with Gemini Decision 2 Gate, BYOK Multi-Provider Vault, Dynamic MCP Hub, and 4-Tier HITL Autonomy",
   "private": true,
   "type": "module",

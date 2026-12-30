@@ -1787,21 +1787,24 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   assert.equal(unconfiguredStatus.configuredKeysCount, 0)
 
   // Put both keys into cooldown via mocked 429 -> degraded_cooldown
-  await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, gateDigest, {
-    env: gateEnv,
-    fetchImpl: async () =>
-      new Response(JSON.stringify({ error: { message: 'Please retry in 45s.' } }), {
-        status: 429,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-  })
-  const cooldownStatus = DecisionGateStatusSchema.parse(
-    await getDecisionGateStatus(pool, gateOwner, { env: gateEnv }),
-  )
-  assert.equal(cooldownStatus.status, 'degraded_cooldown')
-  assert.equal(cooldownStatus.activeKeysCount, 0)
-  assert.equal(cooldownStatus.coolingDownKeysCount, 2)
-  resetDecisionGateCooldownsForTest()
+  try {
+    await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, gateDigest, {
+      env: gateEnv,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { message: 'Please retry in 45s.' } }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    })
+    const cooldownStatus = DecisionGateStatusSchema.parse(
+      await getDecisionGateStatus(pool, gateOwner, { env: gateEnv }),
+    )
+    assert.equal(cooldownStatus.status, 'degraded_cooldown')
+    assert.equal(cooldownStatus.activeKeysCount, 0)
+    assert.equal(cooldownStatus.coolingDownKeysCount, 2)
+  } finally {
+    resetDecisionGateCooldownsForTest()
+  }
 
   // HTTP GET /api/proactive/decision-gate strict owner isolation
   await recordLlmRpdUsage(pool, {
@@ -1825,6 +1828,8 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   })
   assert.equal(resGateA.statusCode, 200, resGateA.body)
   assert.equal(resGateB.statusCode, 200, resGateB.body)
+  assert.equal(resGateA.headers['cache-control'], 'no-store')
+  assert.equal(resGateB.headers['cache-control'], 'no-store')
   const parsedGateA = DecisionGateStatusSchema.parse(resGateA.json())
   const parsedGateB = DecisionGateStatusSchema.parse(resGateB.json())
   assert.ok(parsedGateA.triageCallsToday >= 3)

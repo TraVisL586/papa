@@ -33,16 +33,16 @@ flowchart LR
   S["Sources & OS Companion\n(Calendar, .ics, Expenses, WinRT, MCP)"] --> G["Standing Goals\n& Rich 14d Digest"]
   G --> S0["Stage 0 Filter\n(SHA-256 hash, dedupe, quiet hours)"]
   S0 --> S1["Stage 1 Decision Gate\n(gemini-decision-2, 0 output tokens)"]
-  S1 -->|"confident silent (~355 ms)"| LOG["Silent Log\n(0 chat calls)"]
+  S1 -->|"confident silent (~325-530 ms)"| LOG["Silent Log\n(0 chat calls)"]
   S1 -->|"act / wait_until / L3 lock / fallback"| S2["Stage 2 Synthesizer\n(BYOK LLM + Targeted Critic + MCP Hub)"]
   S2 --> OB["PostgreSQL 17 Outbox\n(life_signals + pg-boss)"]
   OB --> AL["L0-L3 Autonomy Ledger\n(Hard-locked L3 HITL + 24h Undo)"]
   AL --> OUT["Living Briefing, SSE,\nTelegram & HMAC Webhook"]
 ```
 
-- **Fail-Closed Stage-1 Gate (`src/backend/modules/proactive/decision-gate.ts`)** — Evaluates 8 calibrated checks (`decision`, `is_urgent_override`, `is_l3_action`, `is_prompt_injection`, `is_noise_or_resolved`, `should_defer_wait`, `severity`, `has_epistemic_gap`) in one pass with `0` output tokens. Short-circuits confident noise in `~355 ms`, fails closed when safety `noul` checks are missing or input is truncated (`>6,000` digest / `>400` goal chars), and rotates across owner Google BYOK keys + `PAPA_DECISION_API_KEYS` with SHA-256-keyed cooldown tracking.
+- **Fail-Closed Stage-1 Gate (`src/backend/modules/proactive/decision-gate.ts`)** — Evaluates 8 calibrated checks (`decision`, `is_urgent_override`, `is_l3_action`, `is_prompt_injection`, `is_noise_or_resolved`, `should_defer_wait`, `severity`, `has_epistemic_gap`) in one pass with `0` output tokens. Short-circuits confident noise in `~325–530 ms` (`325 ms` `D1` median / `357–539 ms` hybrid / `528 ms` live PG17 E2E), fails closed when safety `noul` checks are missing or input is truncated (`>6,000` digest / `>400` goal chars), and rotates across owner Google BYOK keys + `PAPA_DECISION_API_KEYS` with SHA-256-keyed cooldown tracking.
 - **Stage-1 Observability (`GET /api/proactive/decision-gate`, `OpsPage.tsx`)** — Exposes live readiness (`ready` / `degraded_cooldown` / `unconfigured` / `disabled`), daily Gate quota, Triage vs Pre-Router call split, active/cooling key counts (never exposing keys or hashes), and `tabular-nums` input token totals under strict `owner_id` isolation.
-- **Deterministic Guardrails & Security** — L3 actions (`stripe_checkout`, `pretix_submit`, `calendar_external_write`, `external_call_or_message`, `account_delete`, `mcp_l3_tool_call`, `os_external_action`, `mcp_l3:*`) are hard-locked in code; `redactSecrets()` scrubs `AQ.*`, `AIza*`, `sk-*`, and contextual Vietnamese/English OTP codes across outbound Decisions API calls and OS notification ingest; custom endpoints pass SSRF validation (`safeFetch(..., { maxRedirects: 0 })`).
+- **Deterministic Guardrails & Security** — L3 actions (`stripe_checkout`, `pretix_submit`, `calendar_external_write`, `external_call_or_message`, `account_delete`, `mcp_l3_tool_call`, `os_external_action`, `mcp_l3:*`) are hard-locked in code; `redactSecrets()` scrubs `AQ.*`, `AIza*`, `sk-*` secret tokens while `sanitizeDecisionInput()` and `redactSensitiveNotificationText()` chain contextual Vietnamese/English OTP redaction before outbound Decisions API calls and during OS notification ingest; custom endpoints pass SSRF validation (`safeFetch(..., { maxRedirects: 0 })`).
 
 ---
 
@@ -104,7 +104,7 @@ corepack pnpm dev            # Starts backend + Vite dev server
 
 ### 60-Second Interactive Demo Mode (`PAPA_DEMO_MODE=1`)
 
-Set `PAPA_DEMO_MODE=1` (with `PAPA_WORKER=0` for a quiet preview) and open the app to sign in with the isolated synthetic demo account and launch the 4 bilingual **EN/VI** missions in the Demo Modal (`Study & Calendar Triage`, `Expense Budget Guard`, `MCP L3 HITL Safety`, `Adaptive Watcher & Memory`).
+Set `PAPA_DEMO_MODE=1` (with `PAPA_WORKER=0` for a quiet preview) and open the app to sign in with the isolated synthetic demo account and launch the 4 bilingual **EN/VI** missions in the Demo Modal (`Study .ics × Calendar Free-Slot Triage`, `Personal Budget 88% & Recurring Bill Guard`, `Quiet Hours, L2 Undo & L3 Hard-Locked HITL`, `Custom Watcher, Memory Cascade & Promotion`).
 
 ### Docker Production Build
 
