@@ -257,7 +257,7 @@ export function isBlockedIpAddress(rawIp: string, allowLoopback: boolean): boole
     return false
   }
 
-  return false
+  return true
 }
 
 /** Validate external/local HTTP(S) URLs for BYOK custom endpoints, MCP servers, and ICS feeds. */
@@ -358,12 +358,25 @@ export async function assertSafeResolvedHost(
   }
 }
 
-const SENSITIVE_REDIRECT_HEADERS = ['authorization', 'x-api-key', 'api-key', 'cookie'] as const
+const SAFE_CROSS_ORIGIN_REDIRECT_HEADERS = new Set([
+  'accept',
+  'accept-language',
+  'content-type',
+  'user-agent',
+  'cache-control',
+  'if-none-match',
+  'if-modified-since',
+])
 
 export async function safeFetch(
   rawUrl: string,
   init: RequestInit = {},
-  opts: { allowLoopback?: boolean; allowHttpPublic?: boolean; maxRedirects?: number } = {},
+  opts: {
+    allowLoopback?: boolean
+    allowHttpPublic?: boolean
+    maxRedirects?: number
+    sameOriginRedirectsOnly?: boolean
+  } = {},
 ): Promise<Response> {
   const maxRedirects = opts.maxRedirects ?? 3
   let currentUrl = validateSafeEndpointUrl(rawUrl, opts)
@@ -380,10 +393,24 @@ export async function safeFetch(
       }
       const nextUrl = validateSafeEndpointUrl(new URL(location, currentUrl).toString(), opts)
       const nextOrigin = new URL(nextUrl).origin
-      if (nextOrigin !== currentOrigin && currentInit.headers) {
-        const sanitizedHeaders = new Headers(currentInit.headers)
-        for (const h of SENSITIVE_REDIRECT_HEADERS) sanitizedHeaders.delete(h)
-        currentInit = { ...currentInit, headers: sanitizedHeaders }
+      if (nextOrigin !== currentOrigin) {
+        if (opts.sameOriginRedirectsOnly) {
+          throw new ByokError(
+            400,
+            'cross-origin-redirect-blocked',
+            'Chuyển hướng sang miền khác bị chặn để bảo vệ thông tin xác thực.',
+          )
+        }
+        if (currentInit.headers) {
+          const incoming = new Headers(currentInit.headers)
+          const sanitizedHeaders = new Headers()
+          incoming.forEach((value, key) => {
+            if (SAFE_CROSS_ORIGIN_REDIRECT_HEADERS.has(key.toLowerCase())) {
+              sanitizedHeaders.set(key, value)
+            }
+          })
+          currentInit = { ...currentInit, headers: sanitizedHeaders }
+        }
       }
       currentUrl = nextUrl
       currentOrigin = nextOrigin

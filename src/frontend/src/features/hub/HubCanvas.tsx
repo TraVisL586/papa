@@ -128,6 +128,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
   const [customTransport, setCustomTransport] = useState<'streamable_http' | 'sse' | 'stdio'>(
     'streamable_http',
   )
+  const [customRiskAck, setCustomRiskAck] = useState(false)
   const [customEndpoint, setCustomEndpoint] = useState('')
   const [customCommand, setCustomCommand] = useState('')
   const [customArgs, setCustomArgs] = useState('')
@@ -408,6 +409,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                   .filter(Boolean)
               : [],
           enabled: true,
+          riskAcknowledged: customTransport === 'stdio' ? customRiskAck : false,
         }),
       )
       const data = await res.json().catch(() => ({}))
@@ -416,6 +418,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
       setCustomEndpoint('')
       setCustomCommand('')
       setCustomArgs('')
+      setCustomRiskAck(false)
       setShowCustomMcp(false)
       setNotice('Đã thêm Custom MCP server. Nhấn "Đồng bộ tools" để khám phá công cụ.')
       await loadAll()
@@ -946,14 +949,34 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                     />
                   </label>
                 )}
+                {customTransport === 'stdio' && (
+                  <label className="papa-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={customRiskAck}
+                      onChange={(e) => setCustomRiskAck(e.target.checked)}
+                      required
+                    />
+                    <span>
+                      Tôi hiểu rằng máy chủ MCP này chạy lệnh cục bộ (stdio) trên máy và đã kiểm tra
+                      nguồn mã đáng tin cậy.
+                    </span>
+                  </label>
+                )}
                 <div className="papa-row-actions">
-                  <button type="submit" disabled={busy}>
+                  <button
+                    type="submit"
+                    disabled={busy || (customTransport === 'stdio' && !customRiskAck)}
+                  >
                     Lưu Custom MCP
                   </button>
                   <button
                     type="button"
                     className="secondary"
-                    onClick={() => setShowCustomMcp(false)}
+                    onClick={() => {
+                      setCustomRiskAck(false)
+                      setShowCustomMcp(false)
+                    }}
                   >
                     Hủy
                   </button>

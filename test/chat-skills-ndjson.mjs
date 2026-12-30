@@ -10,9 +10,12 @@ import { readNdjson } from '../src/frontend/src/shared/ndjson.ts'
 import { redactSecrets } from '../src/backend/modules/byok/crypto.ts'
 import {
   isBlockedIpAddress,
+  safeFetch,
   validateSafeEndpointUrl,
 } from '../src/backend/modules/byok/providers.ts'
+import { validateStdioCommand } from '../src/backend/modules/mcp-hub/client.ts'
 import { classifyMcpToolRisk } from '../src/backend/modules/mcp-hub/risk.ts'
+import { redactSensitiveNotificationText } from '../src/backend/modules/proactive/os-notifications.ts'
 
 // 1. Validate all 10 built-in executable skills (zero legacy nav-only slash commands)
 assert.equal(BUILTIN_CHAT_SKILLS.length, 10)
@@ -191,8 +194,78 @@ assert.equal(isBlockedIpAddress('64:ff9b::169.254.169.254', false), true)
 assert.equal(isBlockedIpAddress('2002:a9fe:a9fe::1', false), true)
 assert.equal(isBlockedIpAddress('2001:0000:4136:e378::1', false), true)
 assert.equal(isBlockedIpAddress('::a9fe:a9fe', false), true)
-assert.equal(isBlockedIpAddress('::1', true), false)
 assert.equal(isBlockedIpAddress('::1', false), true)
+assert.equal(isBlockedIpAddress('::1', true), false)
 assert.equal(isBlockedIpAddress('2001:db8::1', false), false)
+assert.equal(isBlockedIpAddress(':::1', false), true)
+
+// 7. Windows drive-relative stdio path blocking
+assert.throws(() => validateStdioCommand('C:node', { NODE_ENV: 'development' }))
+
+// 8. VN currency is NOT misclassified as OTP, while spaced OTP in OTP context IS redacted
+const currencyNote = redactSensitiveNotificationText('Bạn vừa thanh toán 500 000đ và 1 500 000đ')
+assert.equal(currencyNote.text, 'Bạn vừa thanh toán 500 000đ và 1 500 000đ')
+const otpNote = redactSensitiveNotificationText('Mã OTP của bạn là 123 456')
+assert.ok(!otpNote.text.includes('123 456'))
+assert.ok(otpNote.text.includes('[REDACTED_OTP]'))
+
+// 9. Extended JSON/env secret keys & escaped quotes
+const fakeAccessToken = ['tok', 'abc', '123456789'].join('_')
+const fakeGoogKey = ['gkey', 'quoted', '"val"', '123456'].join('_')
+const extendedSecretJson = JSON.stringify({
+  access_token: fakeAccessToken,
+  'x-goog-api-key': fakeGoogKey,
+})
+const redactedExt = redactSecrets(extendedSecretJson, [])
+assert.ok(!redactedExt.includes(fakeAccessToken))
+assert.ok(!redactedExt.includes('gkey_quoted_'))
+
+// 10. safeFetch cross-origin redirect blocking & header sanitization
+{
+  const prevFetch = globalThis.fetch
+  const seenCalls = []
+  globalThis.fetch = async (url, init) => {
+    seenCalls.push({ url: String(url), headers: new Headers(init?.headers) })
+    if (String(url).startsWith('http://127.0.0.1:41001/')) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'http://127.0.0.1:41002/target' },
+      })
+    }
+    return new Response('ok', { status: 200 })
+  }
+  try {
+    await assert.rejects(
+      () =>
+        safeFetch(
+          'http://127.0.0.1:41001/mcp',
+          { headers: { 'x-goog-api-key': 'secret-a', 'x-custom-auth': 'custom-a' } },
+          { allowLoopback: true, sameOriginRedirectsOnly: true },
+        ),
+      (err) => err?.code === 'cross-origin-redirect-blocked',
+    )
+    seenCalls.length = 0
+    const res = await safeFetch(
+      'http://127.0.0.1:41001/hook',
+      {
+        headers: {
+          'x-goog-api-key': 'secret-a',
+          'x-custom-auth': 'custom-a',
+          authorization: 'Bearer secret-a',
+          accept: 'application/json',
+        },
+      },
+      { allowLoopback: true },
+    )
+    assert.equal(res.status, 200)
+    assert.equal(seenCalls.length, 2)
+    assert.equal(seenCalls[1].headers.get('x-goog-api-key'), null)
+    assert.equal(seenCalls[1].headers.get('x-custom-auth'), null)
+    assert.equal(seenCalls[1].headers.get('authorization'), null)
+    assert.equal(seenCalls[1].headers.get('accept'), 'application/json')
+  } finally {
+    globalThis.fetch = prevFetch
+  }
+}
 
 console.log('chat-skills-ndjson.mjs security checks PASS')

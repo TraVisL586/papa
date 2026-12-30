@@ -79,6 +79,7 @@ const MUTATING_CHAT_TOOLS = new Set([
   'calendar_propose_write',
   'invoke_mcp_tool',
   'memory_manage',
+  'triage_run_now',
 ])
 
 function buildSystemPrompt(opts: {
@@ -412,14 +413,18 @@ export function registerUnifiedHomeChat(
         }
       } else if (memoryEnabled && input.skillId.startsWith('private-')) {
         const domain = input.skillId.slice('private-'.length).toLowerCase()
-        const priv = await adaptiveRepo.readSkill(ownerId, domain).catch(() => null)
-        if (priv) {
-          activeSkill = {
-            id: `private-${domain}`,
-            command: `/skill-${domain}`,
-            label: PRIVATE_DOMAIN_META[domain]?.label ?? `Skill riêng · ${domain}`,
-            guidance: priv.instructions.slice(0, 1200),
-            source: 'private',
+        if (!/^[a-z0-9-]+$/i.test(domain)) {
+          // Ignore malformed private skill domain identifiers.
+        } else {
+          const priv = await adaptiveRepo.readSkill(ownerId, domain).catch(() => null)
+          if (priv) {
+            activeSkill = {
+              id: `private-${domain}`,
+              command: `/skill-${domain}`,
+              label: PRIVATE_DOMAIN_META[domain]?.label ?? `Skill riêng · ${domain}`,
+              guidance: priv.instructions.slice(0, 1200),
+              source: 'private',
+            }
           }
         }
       }

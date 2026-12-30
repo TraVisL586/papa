@@ -25,6 +25,8 @@ import { evaluateWorthActingOn } from './triage-judge.ts'
 
 export const GOAL_RECHECK_QUEUE = 'papa-goal-recheck'
 
+const inFlightGoalEvaluations = new Set<string>()
+
 const idParamSchema = z.object({ id: z.string().uuid() })
 const evaluateBodySchema = z
   .object({
@@ -301,42 +303,34 @@ export async function evaluateGoalById(
   const currentGoal = mapGoalRow(existingRow)
   const now = opts.now ?? new Date()
 
-  // Acquire session-level advisory lock BEFORE external Decision Gate / LLM calls
-  // so concurrent evaluations for the same goal never waste duplicate LLM requests.
-  const lockClient = await pool.connect()
-  let lockHeld = false
-  try {
-    const {
-      rows: [lockRow],
-    } = await lockClient.query<{ locked: boolean }>(
-      "SELECT pg_try_advisory_lock(hashtextextended('goal-eval:' || $1 || ':' || $2, 0)) AS locked",
-      [ownerId, goalId],
-    )
-    lockHeld = Boolean(lockRow?.locked)
-    if (!lockHeld) {
-      const briefing = await synthesizeBriefing(lockClient, ownerId, { now })
-      return {
-        goal: currentGoal,
-        decision: {
-          decision: currentGoal.lastDecision ?? 'silent',
-          reason: 'Mục tiêu đang được đánh giá đồng thời bởi tiến trình khác.',
-          severity: 'calm',
-          waitUntilIso: null,
-          actionClass: 'goal_proactive_suggestion',
-          tier: 'L1',
-          citations: [],
-          epistemicGaps: [],
-          microActions: [],
-          usedModel: null,
-          fallbackUsed: false,
-        },
-        action: null,
-        evidenceHash: currentGoal.lastEvidenceHash ?? '',
-        skippedStage0: true,
-        briefing,
-      }
+  // In-process per-goal guard avoids holding a PostgreSQL connection idle across external LLM/HTTP calls;
+  // cron worker uses FOR UPDATE SKIP LOCKED and persistence uses a short FOR UPDATE transaction.
+  const flightKey = `${ownerId}:${goalId}`
+  if (inFlightGoalEvaluations.has(flightKey)) {
+    const briefing = await synthesizeBriefing(pool, ownerId, { now })
+    return {
+      goal: currentGoal,
+      decision: {
+        decision: currentGoal.lastDecision ?? 'silent',
+        reason: 'Mục tiêu đang được đánh giá đồng thời bởi tiến trình khác.',
+        severity: 'calm',
+        waitUntilIso: null,
+        actionClass: 'goal_proactive_suggestion',
+        tier: 'L1',
+        citations: [],
+        epistemicGaps: [],
+        microActions: [],
+        usedModel: null,
+        fallbackUsed: false,
+      },
+      action: null,
+      evidenceHash: currentGoal.lastEvidenceHash ?? '',
+      skippedStage0: true,
+      briefing,
     }
-
+  }
+  inFlightGoalEvaluations.add(flightKey)
+  try {
     const digest = await buildEvidenceDigest(pool, ownerId, {
       now,
       linkedSources: currentGoal.linkedSources,
@@ -537,15 +531,7 @@ export async function evaluateGoalById(
       briefing: txResult.briefing,
     }
   } finally {
-    if (lockHeld) {
-      await lockClient
-        .query("SELECT pg_advisory_unlock(hashtextextended('goal-eval:' || $1 || ':' || $2, 0))", [
-          ownerId,
-          goalId,
-        ])
-        .catch(() => {})
-    }
-    lockClient.release()
+    inFlightGoalEvaluations.delete(flightKey)
   }
 }
 

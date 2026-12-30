@@ -57,11 +57,17 @@ export function validateStdioCommand(
     )
   }
   const trimmed = command.trim()
-  if (trimmed.includes('/') || trimmed.includes('\\')) {
+  if (
+    !trimmed ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes(':') ||
+    !/^[a-z0-9._-]+$/i.test(trimmed)
+  ) {
     throw new McpHubError(
       400,
       'stdio-command-path-blocked',
-      'Command must be a bare runtime name (e.g., "node", "npx", "uvx") without directory separators.',
+      'Command must be a bare runtime name (e.g., "node", "npx", "uvx") without directory separators or drive prefixes.',
     )
   }
   const base = path.basename(trimmed).toLowerCase()
@@ -117,9 +123,19 @@ const BLOCKED_STDIO_ENV_KEYS = new Set([
   'path',
   'pathext',
   'node_options',
+  'node_path',
+  'node_extra_ca_certs',
   'ld_preload',
+  'ld_library_path',
   'dyld_insert_libraries',
+  'dyld_library_path',
   'pythonpath',
+  'pythonhome',
+  'pythonstartup',
+  'perl5opt',
+  'rubyopt',
+  'bash_env',
+  'ssl_cert_file',
   'home',
   'userprofile',
   'comspec',
@@ -142,7 +158,6 @@ function safeStdioEnv(extra: Record<string, string>): Record<string, string> {
     'APPDATA',
     'LOCALAPPDATA',
     'COMSPEC',
-    'ComSpec',
     'NODE_ENV',
   ]
   for (const key of keepKeys) {
@@ -208,6 +223,7 @@ async function openMcpClient(server: McpServerRow): Promise<{
     safeFetch(input instanceof URL ? input.toString() : String(input), init, {
       allowLoopback,
       maxRedirects: 3,
+      sameOriginRedirectsOnly: true,
     })
 
   if (server.transport === 'sse') {

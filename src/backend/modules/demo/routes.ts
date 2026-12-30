@@ -871,7 +871,12 @@ async function seedV3Showcase(client: PoolClient, ownerId: string) {
       signalType: 'study.deadline_upcoming',
       severity: 'attention',
       dedupeKey: `demo:v3:study:${now}`,
-      payload: { courseName: 'CS329', title: 'Lab 3: Agentic Tool Evaluation', dueAt: due1 },
+      payload: {
+        courseName: 'CS329',
+        title: 'Lab 3: Agentic Tool Evaluation',
+        dueAt: due1,
+        sourceLabel: 'Mô phỏng',
+      },
     },
     { skipEnqueue: true },
   )
@@ -883,7 +888,7 @@ async function seedV3Showcase(client: PoolClient, ownerId: string) {
       signalType: 'expense.budget_threshold',
       severity: 'attention',
       dedupeKey: `demo:v3:finance:${now}`,
-      payload: { monthKey, utilizationPct: 88 },
+      payload: { monthKey, utilizationPct: 88, sourceLabel: 'Mô phỏng' },
     },
     { skipEnqueue: true },
   )
@@ -895,7 +900,7 @@ async function seedV3Showcase(client: PoolClient, ownerId: string) {
       signalType: 'calendar.rain_risk',
       severity: 'urgent',
       dedupeKey: `demo:v3:l3:${now}`,
-      payload: { eventTitle: 'Họp nhóm Đồ án' },
+      payload: { eventTitle: 'Họp nhóm Đồ án', sourceLabel: 'Mô phỏng' },
     },
     { skipEnqueue: true },
   )

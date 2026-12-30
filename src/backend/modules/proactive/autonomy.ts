@@ -22,7 +22,8 @@ import {
   type RiskLevel,
   type UpdateAutonomyRequest,
 } from '../../../shared/proactive.ts'
-import { executeMcpTool } from '../mcp-hub/client.ts'
+import { redactSecrets } from '../byok/crypto.ts'
+import { executeMcpTool, McpHubError } from '../mcp-hub/client.ts'
 import { transaction } from '../../platform/transaction.mjs'
 import {
   DEFAULT_DAILY_PUSH_CAP,
@@ -30,6 +31,24 @@ import {
   recordAttentionDecision,
 } from './attention-gate.ts'
 import { emitLifeSignal, isUuid, notifyOwnerEvent, type DbQueryable } from './signal-bus.ts'
+
+const PRE_DISPATCH_MCP_ERROR_CODES = new Set([
+  'not-found',
+  'server-disabled',
+  'stdio-disabled',
+  'stdio-command-blocked',
+  'stdio-command-path-blocked',
+  'ssrf-blocked',
+  'loopback-blocked',
+  'https-required',
+  'dns-lookup-failed',
+  'invalid-endpoint',
+  'invalid-url',
+  'url-credentials-blocked',
+  'cross-origin-redirect-blocked',
+])
+
+const STALE_EXECUTING_MS = 120_000
 
 function isMcpActionClass(actionClass: string): boolean {
   return (
@@ -1012,6 +1031,24 @@ export async function approveAction(
       return { done: true as const, action: mapActionRow(row) }
     }
     if (row.status === 'executing') {
+      const ageMs = Date.now() - row.updated_at.getTime()
+      if (ageMs > STALE_EXECUTING_MS) {
+        const failureMeta = {
+          failedAt: new Date().toISOString(),
+          code: 'action-execution-stale',
+          reason:
+            'Thực thi bị gián đoạn trước khi hoàn tất. Vui lòng kiểm tra dịch vụ bên ngoài trước khi tạo hành động mới.',
+        }
+        await client.query(
+          `UPDATE proactive_action_ledger
+           SET status = 'failed',
+               undo_payload = COALESCE(undo_payload, '{}'::jsonb) || $3::jsonb,
+               updated_at = now()
+           WHERE id = $1::uuid AND owner_id = $2 AND status = 'executing'`,
+          [id, ownerId, JSON.stringify({ failure: failureMeta })],
+        )
+        return { done: false as const, stale: true as const }
+      }
       throw new AutonomyError(
         409,
         'action-in-flight',
@@ -1092,6 +1129,14 @@ export async function approveAction(
     }
   })
 
+  if ('stale' in precheck && precheck.stale) {
+    throw new AutonomyError(
+      409,
+      'action-execution-stale',
+      'Hành động MCP trước đó bị gián đoạn và đã chuyển sang trạng thái thất bại. Vui lòng kiểm tra dịch vụ bên ngoài trước khi thử lại.',
+    )
+  }
+
   if (precheck.done) {
     return { action: precheck.action, idempotent: true, promotionOffered: false }
   }
@@ -1123,15 +1168,55 @@ export async function approveAction(
         appliedAt: new Date().toISOString(),
       }
     } catch (err) {
+      const isGuaranteedPreDispatch =
+        err instanceof McpHubError && PRE_DISPATCH_MCP_ERROR_CODES.has(err.code)
+      if (isGuaranteedPreDispatch) {
+        await pool
+          .query(
+            `UPDATE proactive_action_ledger
+             SET status = 'prepared', updated_at = now()
+             WHERE id = $1::uuid AND owner_id = $2 AND status = 'executing'`,
+            [id, ownerId],
+          )
+          .catch(() => {})
+        throw err
+      }
+      const errMessage = redactSecrets(
+        err instanceof Error ? err.message : 'MCP execution failed',
+        [],
+      ).slice(0, 240)
+      const errCode =
+        err instanceof AutonomyError || err instanceof McpHubError
+          ? err.code
+          : 'mcp-execution-indeterminate'
       await pool
         .query(
           `UPDATE proactive_action_ledger
-           SET status = 'prepared', updated_at = now()
+           SET status = 'failed',
+               undo_payload = COALESCE(undo_payload, '{}'::jsonb) || $3::jsonb,
+               updated_at = now()
            WHERE id = $1::uuid AND owner_id = $2 AND status = 'executing'`,
-          [id, ownerId],
+          [
+            id,
+            ownerId,
+            JSON.stringify({
+              failure: {
+                failedAt: new Date().toISOString(),
+                code: errCode,
+                reason: errMessage,
+              },
+            }),
+          ],
         )
         .catch(() => {})
-      throw err
+      if (err instanceof AutonomyError) {
+        throw err
+      }
+      throw new AutonomyError(
+        502,
+        'mcp-execution-indeterminate',
+        'Hành động đã gửi đi nhưng chưa xác nhận được kết quả từ máy chủ MCP. Vui lòng kiểm tra dịch vụ bên ngoài trước khi thử lại để tránh thực thi trùng lặp.',
+      )
     }
   }
 

@@ -15,6 +15,11 @@ function readNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null
 }
 
+function resolveSourceLabel(payload: Record<string, unknown>): string {
+  const raw = typeof payload.sourceLabel === 'string' ? payload.sourceLabel.trim() : ''
+  return raw || 'Thật'
+}
+
 async function findNextFreeCalendarWindow(
   db: DbQueryable,
   ownerId: string,
@@ -115,7 +120,7 @@ export async function runStudyDeadlineRipple(
     title: `[${courseName}] ${title} (còn ~${hoursLeft}h)`,
     summary: `Đồng bộ lịch học .ics phát hiện deadline "${title}" hạn ${new Date(dueAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}.${slotHint}`,
     whyNow: `Chỉ còn khoảng ${hoursLeft} giờ trước hạn nộp và đã đối chiếu lịch trống cá nhân.`,
-    sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel : 'Thật',
+    sourceLabel: resolveSourceLabel(payload),
     targetRoute: '/hoc-tap',
     replaceExistingClass: false,
     forwardPayload: {
@@ -158,7 +163,7 @@ export async function runExpenseBudgetRipple(
       title: `Sắp đến hạn: ${label} (${formatVnd(amountVnd)})`,
       summary: `Hóa đơn định kỳ "${label}" đến hạn ngày ${dueDate}. Mở mục Chi tiêu để xác nhận đã thanh toán khi hoàn tất.`,
       whyNow: 'Hóa đơn định kỳ nằm trong ngưỡng nhắc 72 giờ.',
-      sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel : 'Thật',
+      sourceLabel: resolveSourceLabel(payload),
       targetRoute: '/chi-tieu',
       forwardPayload: {
         domain: 'finance',
@@ -202,7 +207,7 @@ export async function runExpenseBudgetRipple(
     title: `Chi tiêu tháng ${summary.monthKey} đạt ${pct}% hạn mức`,
     summary: `Bạn đã chi ${formatVnd(expenseVnd)} trên hạn mức ${formatVnd(budgetLimitVnd ?? 0)}${summary.upcomingBillsTotalVnd > 0 ? `. Ngoài ra còn ${formatVnd(summary.upcomingBillsTotalVnd)} hóa đơn sắp đến hạn.` : '.'}`,
     whyNow: `Vượt ngưỡng cảnh báo ${pct >= 100 ? '100%' : '80%'} từ sổ chi tiêu thực tế.`,
-    sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel : 'Thật',
+    sourceLabel: resolveSourceLabel(payload),
     targetRoute: '/chi-tieu',
     replaceExistingClass: true,
     forwardPayload: {
@@ -296,7 +301,7 @@ export async function runCalendarCommuteRainCascade(
         whyNow: rainLikely
           ? 'Thời tiết có mưa trên tuyến di chuyển.'
           : 'Khoảng trống giữa 2 lịch bị sát.',
-        sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel : 'Thật',
+        sourceLabel: resolveSourceLabel(payload),
         targetRoute: '/ca-nhan',
         forwardPayload: {
           domain: 'personal',
@@ -323,7 +328,7 @@ export async function runCalendarCommuteRainCascade(
         title: `Cộng +${bufferMinutes} phút xuất phát sớm cho "${eventTitle}"`,
         summary: reasonText,
         whyNow: rainLikely ? 'Dự báo mưa dọc tuyến di chuyển.' : 'Khoảng trống giữa lịch quá ngắn.',
-        sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel : 'Thật',
+        sourceLabel: resolveSourceLabel(payload),
         targetRoute: '/ca-nhan',
         replaceExistingClass: true,
         forwardPayload: {
@@ -372,7 +377,7 @@ export async function runCalendarCommuteRainCascade(
       title: `Cập nhật giờ hẹn trên Google Calendar (${eventTitle})`,
       summary: `Đề xuất dời lịch "${eventTitle}" và gửi cập nhật tới người tham dự. Hành động mức L3 luôn yêu cầu bạn xác nhận trực tiếp.`,
       whyNow: 'Thay đổi lịch ngoài hệ thống ảnh hưởng tới người tham dự (khóa cứng L3).',
-      sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel : 'Thật',
+      sourceLabel: resolveSourceLabel(payload),
       targetRoute: '/ca-nhan',
       replaceExistingClass: true,
       forwardPayload: {
@@ -510,7 +515,7 @@ export async function runMemoryCascade(
     title: `Gợi ý cá nhân hóa từ bộ nhớ: ${prefLabel.slice(0, 60)}`,
     summary: `PAPA đã ghi nhận sở thích "${prefLabel}" để ưu tiên nhắc việc và sắp xếp lịch phù hợp hơn. Bạn có thể tắt AI Memory bất kỳ lúc nào để xóa sạch.`,
     whyNow: `Suy diễn từ bộ nhớ hội thoại "${prefLabel}".`,
-    sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel : 'Thật',
+    sourceLabel: resolveSourceLabel(payload),
     targetRoute: '/tai-khoan',
     replaceExistingClass: true,
     forwardPayload: {
@@ -588,19 +593,24 @@ export async function purgeMemoryDerivedData(
     const itemsRemoved = rawItems.length - nextItems.length
     const signalsRemoved = rawSignalIds.length - nextSignalIds.length
     if (itemsRemoved > 0 || signalsRemoved > 0) {
+      const pendingCount = nextItems.filter((item) =>
+        !item || typeof item !== 'object'
+          ? false
+          : (item as Record<string, unknown>).status === 'prepared' ||
+            (item as Record<string, unknown>).status === undefined,
+      ).length
       const nextPulse =
         row.pulse && typeof row.pulse === 'object'
           ? {
               ...row.pulse,
-              pendingDecisions:
-                typeof row.pulse.pendingDecisions === 'number'
-                  ? Math.max(0, row.pulse.pendingDecisions - itemsRemoved)
-                  : nextItems.length,
+              pendingDecisions: pendingCount,
             }
           : row.pulse
       const nextSummary =
-        itemsRemoved > 0 && row.summary.includes('bộ nhớ')
-          ? 'Đã ẩn các mục suy diễn từ bộ nhớ sau khi tắt AI Memory.'
+        itemsRemoved > 0
+          ? nextItems.length === 0
+            ? 'Không còn đề xuất nào đang chờ xử lý.'
+            : `Có ${nextItems.length} đề xuất sẵn sàng.`
           : row.summary
       await db.query(
         `UPDATE proactive_briefings

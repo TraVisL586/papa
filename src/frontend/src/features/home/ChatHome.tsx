@@ -13,6 +13,7 @@ import {
   parseLeadingSlashSkill,
   type PublicChatSkill,
 } from '../../../../shared/skills'
+import { AppLink } from '../../app/router'
 import { WidgetRegistry } from '../../shared/genui/WidgetRegistry'
 import type { GenerativeWidget } from '../../shared/genui/types'
 import { readNdjson } from '../../shared/ndjson'
@@ -160,6 +161,7 @@ export function ChatHome({
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const composerInnerRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const silentAbortRef = useRef(false)
   const historyAbortRef = useRef<AbortController | null>(null)
   const historySeqRef = useRef(0)
   const slashItemRefs = useRef<Map<number, HTMLButtonElement | null>>(new Map())
@@ -232,12 +234,16 @@ export function ChatHome({
   }, [conversationId])
 
   useEffect(() => {
+    initialScrolledRef.current = false
+    setPendingTurn(null)
     void loadHistory()
     void checkByok()
     void loadSkills()
     const onByok = () => void checkByok()
     const onReload = () => {
+      silentAbortRef.current = true
       abortRef.current?.abort()
+      initialScrolledRef.current = false
       setPendingTurn(null)
       void loadHistory()
       void loadSkills()
@@ -262,6 +268,7 @@ export function ChatHome({
       window.removeEventListener('papa:prefill-prompt', onPrefill)
       window.removeEventListener('papa:chat-reload', onReload)
       window.removeEventListener('papa:demo-reset', onReload)
+      silentAbortRef.current = true
       historyAbortRef.current?.abort()
       abortRef.current?.abort()
     }
@@ -459,6 +466,7 @@ export function ChatHome({
     })
 
     const controller = new AbortController()
+    silentAbortRef.current = false
     abortRef.current = controller
     const collectedSteps: StepEntry[] = []
 
@@ -561,6 +569,10 @@ export function ChatHome({
       window.dispatchEvent(new Event('papa:rpd-refresh'))
     } catch (err) {
       if ((err as Error).name === 'AbortError') {
+        if (silentAbortRef.current || abortRef.current !== controller) {
+          silentAbortRef.current = false
+          return
+        }
         setPendingTurn((prev) =>
           prev && prev.id === turnId
             ? {
@@ -707,12 +719,12 @@ export function ChatHome({
           {appointmentId && (
             <div className="chat-context-banner" role="note">
               <span>Đang trao đổi về cuộc hẹn</span>
-              <a
+              <AppLink
                 className="chat-context-link"
-                href={`/ca-nhan/cuoc-hen/${encodeURIComponent(appointmentId)}`}
+                to={`/ca-nhan/cuoc-hen/${encodeURIComponent(appointmentId)}`}
               >
                 Xem chi tiết cuộc hẹn
-              </a>
+              </AppLink>
             </div>
           )}
 
@@ -730,7 +742,10 @@ export function ChatHome({
                     type="button"
                     className="chat-starter-chip"
                     onClick={() => {
-                      void sendMessage(item.prompt, null, { preserveComposer: true })
+                      const starterSkill = item.skillId
+                        ? (skills.find((s) => s.id === item.skillId) ?? null)
+                        : null
+                      void sendMessage(item.prompt, starterSkill, { preserveComposer: true })
                     }}
                   >
                     <span>{item.label}</span>
@@ -1023,7 +1038,11 @@ export function ChatHome({
               aria-autocomplete="list"
               aria-expanded={slashOpen}
               aria-controls={slashOpen ? 'papa-slash-listbox' : undefined}
-              aria-activedescendant={slashOpen ? `papa-slash-opt-${slashIndex}` : undefined}
+              aria-activedescendant={
+                slashOpen && matchingSkills.length
+                  ? `papa-slash-opt-${Math.min(slashIndex, matchingSkills.length - 1)}`
+                  : undefined
+              }
               onChange={(e) => {
                 const next = e.target.value
                 setInput(next)

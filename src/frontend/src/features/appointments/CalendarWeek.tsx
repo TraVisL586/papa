@@ -158,7 +158,7 @@ export function CalendarWeek({
                       (() => {
                         const safeJoin = safeHttpsUrl(event.preparation?.joinUrl)
                         return safeJoin ? (
-                          <a href={safeJoin} target="_blank" rel="noreferrer">
+                          <a href={safeJoin} target="_blank" rel="noopener noreferrer">
                             Vào phòng họp
                           </a>
                         ) : null

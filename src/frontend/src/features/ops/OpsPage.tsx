@@ -215,12 +215,17 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') void refresh(controller.signal)
     }
+    const onDemoReset = () => {
+      budgetDirtyRef.current = false
+      void refresh(controller.signal)
+    }
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('papa:attention-refresh', onWake)
     window.addEventListener('papa:briefing-refresh', onWake)
     window.addEventListener('papa:goals-refresh', onWake)
     window.addEventListener('papa:ai-usage-refresh', onWake)
     window.addEventListener('papa:rpd-refresh', onWake)
+    window.addEventListener('papa:demo-reset', onDemoReset)
     return () => {
       controller.abort()
       document.removeEventListener('visibilitychange', onVisibility)
@@ -229,6 +234,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
       window.removeEventListener('papa:goals-refresh', onWake)
       window.removeEventListener('papa:ai-usage-refresh', onWake)
       window.removeEventListener('papa:rpd-refresh', onWake)
+      window.removeEventListener('papa:demo-reset', onDemoReset)
     }
   }, [refresh])
 

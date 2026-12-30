@@ -282,7 +282,11 @@ export function CommandBar({
             aria-autocomplete="list"
             aria-expanded={open}
             aria-controls="papa-cmd-listbox"
-            aria-activedescendant={filtered.length ? `papa-cmd-opt-${activeIndex}` : undefined}
+            aria-activedescendant={
+              filtered.length
+                ? `papa-cmd-opt-${Math.min(activeIndex, filtered.length - 1)}`
+                : undefined
+            }
             placeholder="Tìm màn hình, mở Canvas, hoặc chạy kịch bản Demo…"
             aria-label="Tìm lệnh"
             onChange={(e) => setQuery(e.target.value)}

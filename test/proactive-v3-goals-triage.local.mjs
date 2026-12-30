@@ -2133,6 +2133,39 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
         () => approveAction(pool, goalA.ownerId, disabledAction.id, { confirm: true }),
         (err) => err?.statusCode === 403 && err?.code === 'mcp-tool-disabled',
       )
+
+      // Stale 'executing' claim (> 120s) transitions safely to 'failed' (never reverted to 'prepared')
+      const staleAction = await createPreparedAction(pool, {
+        ownerId: goalA.ownerId,
+        actionClass: `mcp_l3:test:${mcpToolName}`,
+        tier: 'L3',
+        riskLevel: 'high',
+        title: 'Test L3 Stale Executing',
+        summary: 'Test stale executing -> failed',
+        sourceLabel: 'MCP',
+        forwardPayload: {
+          domain: 'mcp',
+          serverId: mcpServerId,
+          toolName: mcpToolName,
+          arguments: { text: 'hello' },
+        },
+      })
+      await pool.query(
+        `UPDATE proactive_action_ledger
+         SET status = 'executing', updated_at = now() - interval '5 minutes'
+         WHERE id = $1::uuid AND owner_id = $2`,
+        [staleAction.id, goalA.ownerId],
+      )
+      await assert.rejects(
+        () => approveAction(pool, goalA.ownerId, staleAction.id, { confirm: true }),
+        (err) => err?.statusCode === 409 && err?.code === 'action-execution-stale',
+      )
+      const {
+        rows: [staleAfter],
+      } = await pool.query('SELECT status FROM proactive_action_ledger WHERE id = $1::uuid', [
+        staleAction.id,
+      ])
+      assert.equal(staleAfter.status, 'failed')
     } finally {
       await pool.query('DELETE FROM mcp_tool_policies WHERE server_id = $1::uuid', [mcpServerId])
       await pool.query('DELETE FROM mcp_servers WHERE id = $1::uuid', [mcpServerId])
