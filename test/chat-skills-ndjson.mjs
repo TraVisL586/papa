@@ -202,9 +202,16 @@ assert.equal(isBlockedIpAddress(':::1', false), true)
 // 7. Windows drive-relative stdio path blocking
 assert.throws(() => validateStdioCommand('C:node', { NODE_ENV: 'development' }))
 
-// 8. VN currency is NOT misclassified as OTP, while spaced OTP in OTP context IS redacted
-const currencyNote = redactSensitiveNotificationText('Bạn vừa thanh toán 500 000đ và 1 500 000đ')
-assert.equal(currencyNote.text, 'Bạn vừa thanh toán 500 000đ và 1 500 000đ')
+// 8. VN currency (spaced and unspaced) is NOT misclassified as OTP, while OTPs ARE redacted
+const currencyNote = redactSensitiveNotificationText(
+  'Bạn vừa thanh toán 500 000đ, 1 500 000đ, 500000đ, 500000 vnđ và 500000₫',
+)
+assert.equal(
+  currencyNote.text,
+  'Bạn vừa thanh toán 500 000đ, 1 500 000đ, 500000đ, 500000 vnđ và 500000₫',
+)
+const standaloneOtp = redactSensitiveNotificationText('Mã gửi: 654321')
+assert.equal(standaloneOtp.text, 'Mã gửi: [REDACTED_OTP]')
 const otpNote = redactSensitiveNotificationText('Mã OTP của bạn là 123 456')
 assert.ok(!otpNote.text.includes('123 456'))
 assert.ok(otpNote.text.includes('[REDACTED_OTP]'))

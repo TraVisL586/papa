@@ -356,10 +356,23 @@ export async function executeMcpTool(
     throw new McpHubError(404, 'mcp-server-unavailable', 'MCP server không tồn tại hoặc đang tắt.')
   }
 
-  let session: Awaited<ReturnType<typeof openMcpClient>> | null = null
-  const effectiveSignal = signal ?? AbortSignal.timeout(20_000)
+  let session: Awaited<ReturnType<typeof openMcpClient>>
   try {
     session = await openMcpClient(server)
+  } catch (err) {
+    if (err instanceof McpHubError) throw err
+    if (err instanceof ByokError) {
+      throw new McpHubError(err.statusCode, err.code, err.message)
+    }
+    const safeMsg = redactSecrets(
+      err instanceof Error ? err.message : 'MCP connection failed',
+      [],
+    ).slice(0, 300)
+    throw new McpHubError(502, 'mcp-call-failed', safeMsg)
+  }
+
+  const effectiveSignal = signal ?? AbortSignal.timeout(20_000)
+  try {
     const callPromise = session.client.callTool({ name: toolName, arguments: args })
     const result = await Promise.race([
       callPromise,
@@ -380,10 +393,10 @@ export async function executeMcpTool(
   } catch (err) {
     const safeMsg = redactSecrets(
       err instanceof Error ? err.message : 'MCP execution failed',
-      session?.secretValues ?? [],
+      session.secretValues,
     ).slice(0, 300)
     throw new McpHubError(502, 'mcp-call-failed', safeMsg)
   } finally {
-    await session?.close()
+    await session.close()
   }
 }

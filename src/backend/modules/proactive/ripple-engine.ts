@@ -608,9 +608,9 @@ export async function purgeMemoryDerivedData(
           : row.pulse
       const nextSummary =
         itemsRemoved > 0
-          ? nextItems.length === 0
+          ? pendingCount === 0
             ? 'Không còn đề xuất nào đang chờ xử lý.'
-            : `Có ${nextItems.length} đề xuất sẵn sàng.`
+            : `Có ${pendingCount} đề xuất sẵn sàng.`
           : row.summary
       await db.query(
         `UPDATE proactive_briefings

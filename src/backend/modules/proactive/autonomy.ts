@@ -34,6 +34,7 @@ import { emitLifeSignal, isUuid, notifyOwnerEvent, type DbQueryable } from './si
 
 const PRE_DISPATCH_MCP_ERROR_CODES = new Set([
   'not-found',
+  'mcp-server-unavailable',
   'server-disabled',
   'stdio-disabled',
   'stdio-command-blocked',

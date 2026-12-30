@@ -2166,6 +2166,35 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
         staleAction.id,
       ])
       assert.equal(staleAfter.status, 'failed')
+
+      // Guaranteed pre-dispatch failure (server disabled) preserves 404 mcp-server-unavailable & reverts to 'prepared'
+      const preDispatchAction = await createPreparedAction(pool, {
+        ownerId: goalA.ownerId,
+        actionClass: `mcp_l3:test:${mcpToolName}`,
+        tier: 'L3',
+        riskLevel: 'high',
+        title: 'Test L3 Pre-Dispatch Revert',
+        summary: 'Test mcp-server-unavailable reverts executing -> prepared',
+        sourceLabel: 'MCP',
+        forwardPayload: {
+          domain: 'mcp',
+          serverId: mcpServerId,
+          toolName: mcpToolName,
+          arguments: { text: 'hello' },
+        },
+      })
+      await pool.query('DELETE FROM mcp_tool_policies WHERE server_id = $1::uuid', [mcpServerId])
+      await pool.query('UPDATE mcp_servers SET enabled = false WHERE id = $1::uuid', [mcpServerId])
+      await assert.rejects(
+        () => approveAction(pool, goalA.ownerId, preDispatchAction.id, { confirm: true }),
+        (err) => err?.statusCode === 404 && err?.code === 'mcp-server-unavailable',
+      )
+      const {
+        rows: [preDispatchAfter],
+      } = await pool.query('SELECT status FROM proactive_action_ledger WHERE id = $1::uuid', [
+        preDispatchAction.id,
+      ])
+      assert.equal(preDispatchAfter.status, 'prepared')
     } finally {
       await pool.query('DELETE FROM mcp_tool_policies WHERE server_id = $1::uuid', [mcpServerId])
       await pool.query('DELETE FROM mcp_servers WHERE id = $1::uuid', [mcpServerId])

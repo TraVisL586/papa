@@ -906,9 +906,10 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                     <span>Transport</span>
                     <select
                       value={customTransport}
-                      onChange={(e) =>
+                      onChange={(e) => {
                         setCustomTransport(e.target.value as 'streamable_http' | 'sse' | 'stdio')
-                      }
+                        setCustomRiskAck(false)
+                      }}
                     >
                       <option value="streamable_http">Streamable HTTP</option>
                       <option value="sse">SSE</option>
