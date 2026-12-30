@@ -91,6 +91,8 @@ export default function DemoMissionDrawer({
       window.dispatchEvent(new Event('papa:expenses-refresh'))
       window.dispatchEvent(new Event('papa:calendar-refresh'))
       window.dispatchEvent(new Event('papa:outbound-refresh'))
+      window.dispatchEvent(new Event('papa:ai-usage-refresh'))
+      window.dispatchEvent(new Event('papa:demo-reset'))
       navigate(mission.route)
       onSelectCanvas?.(mission.canvas)
       window.setTimeout(
@@ -140,6 +142,8 @@ export default function DemoMissionDrawer({
       window.dispatchEvent(new Event('papa:expenses-refresh'))
       window.dispatchEvent(new Event('papa:calendar-refresh'))
       window.dispatchEvent(new Event('papa:outbound-refresh'))
+      window.dispatchEvent(new Event('papa:ai-usage-refresh'))
+      window.dispatchEvent(new Event('papa:demo-reset'))
       pushToast({
         title: 'Đã đặt lại môi trường Demo',
         tone: 'emerald',

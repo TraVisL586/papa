@@ -1,6 +1,6 @@
 export async function readNdjson<T>(
   response: Response,
-  onEvent: (event: any) => T | undefined,
+  onEvent: (event: unknown) => T | undefined,
 ): Promise<T> {
   const reader = response.body?.getReader()
   if (!reader) throw new Error('Response body is unavailable')
@@ -15,8 +15,15 @@ export async function readNdjson<T>(
       const lines = (remainder + chunk).split('\n')
       remainder = done ? '' : (lines.pop() ?? '')
       for (const line of lines) {
-        if (!line.trim()) continue
-        const next = onEvent(JSON.parse(line))
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(trimmed)
+        } catch {
+          throw new Error('Dữ liệu luồng phản hồi không hợp lệ.')
+        }
+        const next = onEvent(parsed)
         if (next !== undefined && result === undefined) result = next
       }
       if (done) {

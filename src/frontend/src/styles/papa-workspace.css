@@ -444,6 +444,7 @@
 
 .cmd-list {
   overflow-y: auto;
+  scroll-padding-block: 6px;
   padding: 8px;
   display: grid;
   gap: 4px;
@@ -2725,17 +2726,44 @@ a.briefing-citation-chip:hover {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: calc(100% + 6px);
+  bottom: calc(100% + 8px);
   z-index: 40;
   display: grid;
-  gap: 2px;
-  padding: 6px;
-  border-radius: var(--radius-inner);
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: var(--radius-card);
   border: 1px solid var(--border-strong);
   background: var(--card-elevated);
   box-shadow: var(--shadow-pop);
-  max-height: 260px;
+  max-height: min(320px, 46dvh);
+}
+
+.slash-palette-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.slash-palette-hint {
+  font-weight: 500;
+  color: var(--ink-subtle);
+  white-space: nowrap;
+}
+
+.slash-palette-scroll {
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 6px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
 }
 
 .slash-item {
@@ -2744,13 +2772,20 @@ a.briefing-citation-chip:hover {
   gap: 10px;
   width: 100%;
   min-height: 44px;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-primary);
   text-align: left;
   box-shadow: none;
+  cursor: pointer;
+}
+
+.slash-item .papa-code {
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.74rem;
 }
 
 .slash-item:hover:not(:disabled),
@@ -2760,18 +2795,44 @@ a.briefing-citation-chip:hover {
 }
 
 .slash-item-copy {
+  flex: 1;
+  min-width: 0;
   display: grid;
-  line-height: 1.25;
+  gap: 1px;
+  line-height: 1.28;
 }
 
 .slash-item-copy strong {
   font-size: 0.84rem;
+  color: var(--ink-primary);
 }
 
 .slash-item-copy small {
   font-size: 0.74rem;
   color: var(--ink-muted);
   font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slash-item-cat {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-subtle);
+  font-size: 0.68rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (max-width: 540px) {
+  .slash-palette-hint,
+  .slash-item-cat {
+    display: none;
+  }
 }
 
 /* ---------- v3.5 Whisper Strip, Compact Bar & Progressive Cards ---------- */

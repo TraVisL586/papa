@@ -94,6 +94,31 @@ export function createAdaptiveRepository(pool: Pool | null, requireAccount = fal
     return current ?? null
   }
 
+  async function listPrivateSkills(
+    owner: string,
+    db: Pool | PoolClient | null = pool,
+  ): Promise<Array<{ domain: string; version: number; instructions: string }>> {
+    if (!db || !(await isMemoryEnabled(owner, db))) return []
+    try {
+      const { rows } = await db.query<{
+        domain: string
+        version: number
+        instructions: string
+      }>(
+        `SELECT DISTINCT ON (domain) domain, version, instructions
+         FROM agent_private_skills
+         WHERE owner_id = $1
+         ORDER BY domain, version DESC`,
+        [owner],
+      )
+      return rows
+    } catch (error) {
+      const pgError = error as { code?: string }
+      if (pgError?.code === '42P01') return []
+      throw error
+    }
+  }
+
   async function withOwnerLock(
     owner: string,
     action: (client: PoolClient) => Promise<{ saved: boolean }>,
@@ -524,5 +549,7 @@ export function createAdaptiveRepository(pool: Pool | null, requireAccount = fal
     writeTaskMemory,
     listLearnedPreferences,
     deleteLearnedPreference,
+    readSkill,
+    listPrivateSkills,
   }
 }
