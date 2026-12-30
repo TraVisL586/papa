@@ -5,7 +5,13 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import path from 'node:path'
 import type { Pool } from 'pg'
 import { redactSecrets, unsealOwnerSecret } from '../byok/crypto.ts'
-import { ByokError, assertSafeResolvedHost, validateSafeEndpointUrl } from '../byok/providers.ts'
+import {
+  ByokError,
+  assertSafeResolvedHost,
+  defaultAllowLoopback,
+  safeFetch,
+  validateSafeEndpointUrl,
+} from '../byok/providers.ts'
 import type { McpTransport } from './presets.ts'
 import { classifyMcpToolRisk, extractToolTags } from './risk.ts'
 
@@ -50,7 +56,21 @@ export function validateStdioCommand(
       'Local stdio MCP servers are disabled in this deployment (set PAPA_ALLOW_LOCAL_STDIO_MCP=1 on trusted self-hosted installs).',
     )
   }
-  const base = path.basename(command.trim()).toLowerCase()
+  const trimmed = command.trim()
+  if (
+    !trimmed ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes(':') ||
+    !/^[a-z0-9._-]+$/i.test(trimmed)
+  ) {
+    throw new McpHubError(
+      400,
+      'stdio-command-path-blocked',
+      'Command must be a bare runtime name (e.g., "node", "npx", "uvx") without directory separators or drive prefixes.',
+    )
+  }
+  const base = path.basename(trimmed).toLowerCase()
   if (!ALLOWED_STDIO_COMMANDS.has(base)) {
     throw new McpHubError(
       400,
@@ -58,7 +78,7 @@ export function validateStdioCommand(
       `Command "${command}" is not in the allowed local MCP runtime list (${[...ALLOWED_STDIO_COMMANDS].join(', ')}).`,
     )
   }
-  return command.trim()
+  return trimmed
 }
 
 export type McpServerRow = {
@@ -99,6 +119,31 @@ function parseSecretRecord(
   )
 }
 
+const BLOCKED_STDIO_ENV_KEYS = new Set([
+  'path',
+  'pathext',
+  'node_options',
+  'node_path',
+  'node_extra_ca_certs',
+  'ld_preload',
+  'ld_library_path',
+  'dyld_insert_libraries',
+  'dyld_library_path',
+  'pythonpath',
+  'pythonhome',
+  'pythonstartup',
+  'perl5opt',
+  'rubyopt',
+  'bash_env',
+  'ssl_cert_file',
+  'home',
+  'userprofile',
+  'comspec',
+  'systemroot',
+  'appdata',
+  'localappdata',
+])
+
 function safeStdioEnv(extra: Record<string, string>): Record<string, string> {
   const inherited: Record<string, string> = {}
   const keepKeys = [
@@ -112,12 +157,19 @@ function safeStdioEnv(extra: Record<string, string>): Record<string, string> {
     'USERPROFILE',
     'APPDATA',
     'LOCALAPPDATA',
+    'COMSPEC',
     'NODE_ENV',
   ]
   for (const key of keepKeys) {
     if (process.env[key]) inherited[key] = process.env[key]!
   }
-  return { ...inherited, ...extra }
+  const filteredExtra: Record<string, string> = {}
+  for (const [key, value] of Object.entries(extra)) {
+    if (!BLOCKED_STDIO_ENV_KEYS.has(key.toLowerCase())) {
+      filteredExtra[key] = value
+    }
+  }
+  return { ...inherited, ...filteredExtra }
 }
 
 async function openMcpClient(server: McpServerRow): Promise<{
@@ -166,15 +218,27 @@ async function openMcpClient(server: McpServerRow): Promise<{
   }
   const url = new URL(endpoint)
   const requestInit = Object.keys(headers).length ? { headers } : undefined
+  const allowLoopback = defaultAllowLoopback()
+  const safeTransportFetch = (input: string | URL, init?: RequestInit) =>
+    safeFetch(input instanceof URL ? input.toString() : String(input), init, {
+      allowLoopback,
+      maxRedirects: 3,
+      sameOriginRedirectsOnly: true,
+    })
 
   if (server.transport === 'sse') {
-    const transport = new SSEClientTransport(url, requestInit ? { requestInit } : undefined)
+    const transport = new SSEClientTransport(url, {
+      ...(requestInit ? { requestInit } : {}),
+      fetch: safeTransportFetch,
+      redirectPolicy: 'same-origin',
+    })
     await client.connect(transport)
   } else {
-    const transport = new StreamableHTTPClientTransport(
-      url,
-      requestInit ? { requestInit } : undefined,
-    )
+    const transport = new StreamableHTTPClientTransport(url, {
+      ...(requestInit ? { requestInit } : {}),
+      fetch: safeTransportFetch,
+      redirectPolicy: 'same-origin',
+    })
     await client.connect(transport)
   }
 
@@ -292,10 +356,23 @@ export async function executeMcpTool(
     throw new McpHubError(404, 'mcp-server-unavailable', 'MCP server không tồn tại hoặc đang tắt.')
   }
 
-  let session: Awaited<ReturnType<typeof openMcpClient>> | null = null
-  const effectiveSignal = signal ?? AbortSignal.timeout(20_000)
+  let session: Awaited<ReturnType<typeof openMcpClient>>
   try {
     session = await openMcpClient(server)
+  } catch (err) {
+    if (err instanceof McpHubError) throw err
+    if (err instanceof ByokError) {
+      throw new McpHubError(err.statusCode, err.code, err.message)
+    }
+    const safeMsg = redactSecrets(
+      err instanceof Error ? err.message : 'MCP connection failed',
+      [],
+    ).slice(0, 300)
+    throw new McpHubError(502, 'mcp-call-failed', safeMsg)
+  }
+
+  const effectiveSignal = signal ?? AbortSignal.timeout(20_000)
+  try {
     const callPromise = session.client.callTool({ name: toolName, arguments: args })
     const result = await Promise.race([
       callPromise,
@@ -316,10 +393,10 @@ export async function executeMcpTool(
   } catch (err) {
     const safeMsg = redactSecrets(
       err instanceof Error ? err.message : 'MCP execution failed',
-      session?.secretValues ?? [],
+      session.secretValues,
     ).slice(0, 300)
     throw new McpHubError(502, 'mcp-call-failed', safeMsg)
   } finally {
-    await session?.close()
+    await session.close()
   }
 }

@@ -25,6 +25,8 @@ import { evaluateWorthActingOn } from './triage-judge.ts'
 
 export const GOAL_RECHECK_QUEUE = 'papa-goal-recheck'
 
+const inFlightGoalEvaluations = new Set<string>()
+
 const idParamSchema = z.object({ id: z.string().uuid() })
 const evaluateBodySchema = z
   .object({
@@ -301,218 +303,235 @@ export async function evaluateGoalById(
   const currentGoal = mapGoalRow(existingRow)
   const now = opts.now ?? new Date()
 
-  const digest = await buildEvidenceDigest(pool, ownerId, {
-    now,
-    linkedSources: currentGoal.linkedSources,
-  })
-  const { decision, skippedStage0 } = await evaluateWorthActingOn(
-    pool,
-    ownerId,
-    currentGoal,
-    digest,
-    {
+  // In-process per-goal guard avoids holding a PostgreSQL connection idle across external LLM/HTTP calls;
+  // cron worker uses FOR UPDATE SKIP LOCKED and persistence uses a short FOR UPDATE transaction.
+  const flightKey = `${ownerId}:${goalId}`
+  if (inFlightGoalEvaluations.has(flightKey)) {
+    const briefing = await synthesizeBriefing(pool, ownerId, { now })
+    return {
+      goal: currentGoal,
+      decision: {
+        decision: currentGoal.lastDecision ?? 'silent',
+        reason: 'Mục tiêu đang được đánh giá đồng thời bởi tiến trình khác.',
+        severity: 'calm',
+        waitUntilIso: null,
+        actionClass: 'goal_proactive_suggestion',
+        tier: 'L1',
+        citations: [],
+        epistemicGaps: [],
+        microActions: [],
+        usedModel: null,
+        fallbackUsed: false,
+      },
+      action: null,
+      evidenceHash: currentGoal.lastEvidenceHash ?? '',
+      skippedStage0: true,
+      briefing,
+    }
+  }
+  inFlightGoalEvaluations.add(flightKey)
+  try {
+    const digest = await buildEvidenceDigest(pool, ownerId, {
       now,
-      force: opts.force,
-      skipLlm: opts.skipLlm,
-    },
-  )
-
-  const defaultNextCheck = new Date(now.getTime() + 6 * 3_600_000).toISOString()
-  const nextCheckAt =
-    decision.decision === 'wait_until' && decision.waitUntilIso
-      ? decision.waitUntilIso
-      : defaultNextCheck
-
-  const txResult = await transaction(pool, async (client: PoolClient) => {
-    const {
-      rows: [lockRow],
-    } = await client.query<{ locked: boolean }>(
-      "SELECT pg_try_advisory_xact_lock(hashtextextended('goal-eval:' || $1 || ':' || $2, 0)) AS locked",
-      [ownerId, goalId],
-    )
-    const {
-      rows: [freshRow],
-    } = await client.query<StandingGoalRow>(
-      'SELECT * FROM standing_goals WHERE id = $1::uuid AND owner_id = $2 FOR UPDATE',
-      [goalId, ownerId],
-    )
-    if (!freshRow) {
-      return null
-    }
-    if (!lockRow?.locked) {
-      const briefing = await synthesizeBriefing(client, ownerId, { now })
-      return {
-        goal: mapGoalRow(freshRow),
-        action: null,
-        shouldPushOutbound: false,
-        briefing,
-        concurrentSkip: true,
-      }
-    }
-
-    const {
-      rows: [savedRow],
-    } = await client.query<StandingGoalRow>(
-      `UPDATE standing_goals
-       SET last_evaluated_at = $3::timestamptz,
-           last_decision = $4,
-           last_reason = $5,
-           last_evidence_hash = $6,
-           next_check_at = $7::timestamptz,
-           updated_at = now()
-       WHERE id = $1::uuid AND owner_id = $2
-       RETURNING *`,
-      [
-        goalId,
-        ownerId,
-        now.toISOString(),
-        decision.decision,
-        decision.reason,
-        digest.evidenceHash,
-        nextCheckAt,
-      ],
+      linkedSources: currentGoal.linkedSources,
+    })
+    const { decision, skippedStage0 } = await evaluateWorthActingOn(
+      pool,
+      ownerId,
+      currentGoal,
+      digest,
+      {
+        now,
+        force: opts.force,
+        skipLlm: opts.skipLlm,
+      },
     )
 
-    let action: ActionLedgerItem | null = null
-    let shouldPushOutbound = false
+    const defaultNextCheck = new Date(now.getTime() + 6 * 3_600_000).toISOString()
+    const nextCheckAt =
+      decision.decision === 'wait_until' && decision.waitUntilIso
+        ? decision.waitUntilIso
+        : defaultNextCheck
 
-    if (decision.decision === 'act') {
+    const txResult = await transaction(pool, async (client: PoolClient) => {
       const {
-        rows: [dupRow],
-      } = await client.query<{ exists: boolean }>(
-        `SELECT EXISTS (
+        rows: [freshRow],
+      } = await client.query<StandingGoalRow>(
+        'SELECT * FROM standing_goals WHERE id = $1::uuid AND owner_id = $2 FOR UPDATE',
+        [goalId, ownerId],
+      )
+      if (!freshRow) {
+        return null
+      }
+
+      const {
+        rows: [savedRow],
+      } = await client.query<StandingGoalRow>(
+        `UPDATE standing_goals
+         SET last_evaluated_at = $3::timestamptz,
+             last_decision = $4,
+             last_reason = $5,
+             last_evidence_hash = $6,
+             next_check_at = $7::timestamptz,
+             updated_at = now()
+         WHERE id = $1::uuid AND owner_id = $2
+         RETURNING *`,
+        [
+          goalId,
+          ownerId,
+          now.toISOString(),
+          decision.decision,
+          decision.reason,
+          digest.evidenceHash,
+          nextCheckAt,
+        ],
+      )
+
+      let action: ActionLedgerItem | null = null
+      let shouldPushOutbound = false
+
+      if (decision.decision === 'act') {
+        const {
+          rows: [dupRow],
+        } = await client.query<{ exists: boolean }>(
+          `SELECT EXISTS (
            SELECT 1 FROM proactive_action_ledger
            WHERE owner_id = $1 AND status = 'prepared'
              AND forward_payload->>'goalId' = $2
          ) AS exists`,
-        [ownerId, goalId],
-      )
-      if (!dupRow?.exists) {
-        const { signal } = await emitLifeSignal(
-          client,
-          {
-            ownerId,
-            domain: currentGoal.domain,
+          [ownerId, goalId],
+        )
+        if (!dupRow?.exists) {
+          const { signal } = await emitLifeSignal(
+            client,
+            {
+              ownerId,
+              domain: currentGoal.domain,
+              signalType: 'goal.action_proposed',
+              entityId: goalId,
+              severity: decision.severity,
+              dedupeKey: `goal.act:${goalId}:${digest.evidenceHash}`,
+              payload: {
+                goalId,
+                goalTitle: currentGoal.title,
+                reason: decision.reason,
+                evidenceHash: digest.evidenceHash,
+              },
+            },
+            { skipEnqueue: true },
+          )
+
+          const gate = await evaluateAttentionGate(client, ownerId, {
+            signalId: signal.id,
             signalType: 'goal.action_proposed',
-            entityId: goalId,
+            domain: currentGoal.domain,
             severity: decision.severity,
-            dedupeKey: `goal.act:${goalId}:${digest.evidenceHash}`,
-            payload: {
+            actionClass: decision.actionClass,
+            title: decision.title ?? currentGoal.title,
+            now,
+          })
+          shouldPushOutbound = gate.allowed
+
+          const targetRoute =
+            currentGoal.domain === 'study'
+              ? '/hoc-tap'
+              : currentGoal.domain === 'finance'
+                ? '/chi-tieu'
+                : currentGoal.domain === 'mcp'
+                  ? '/ket-noi'
+                  : currentGoal.domain === 'os'
+                    ? '/hoat-dong-nen'
+                    : '/'
+
+          action = await createPreparedAction(client, {
+            ownerId,
+            signalId: signal.id,
+            actionClass: decision.actionClass,
+            tier: decision.tier,
+            riskLevel:
+              decision.tier === 'L3'
+                ? 'high'
+                : decision.severity === 'urgent'
+                  ? 'high'
+                  : decision.severity === 'attention'
+                    ? 'medium'
+                    : 'low',
+            title: decision.title || currentGoal.title,
+            summary: decision.summary || decision.reason,
+            whyNow: decision.whyNow || decision.reason,
+            sourceLabel: decision.fallbackUsed ? 'Tổng hợp' : 'AI',
+            targetRoute,
+            forwardPayload: {
+              domain: currentGoal.domain,
               goalId,
               goalTitle: currentGoal.title,
-              reason: decision.reason,
+              citations: decision.citations,
+              epistemicGaps: decision.epistemicGaps,
+              microActions: decision.microActions,
+              receiptSummary: decision.receiptSummary,
+              connectorHint: decision.connectorHint ?? null,
               evidenceHash: digest.evidenceHash,
             },
-          },
-          { skipEnqueue: true },
-        )
-
-        const gate = await evaluateAttentionGate(client, ownerId, {
-          signalId: signal.id,
-          signalType: 'goal.action_proposed',
+          })
+        }
+      } else if (!skippedStage0 || opts.force) {
+        await recordAttentionDecision(client, ownerId, {
+          signalType:
+            decision.decision === 'wait_until'
+              ? 'goal.self_scheduled_wait'
+              : 'goal.evaluated_silent',
           domain: currentGoal.domain,
-          severity: decision.severity,
-          actionClass: decision.actionClass,
-          title: decision.title ?? currentGoal.title,
-          now,
-        })
-        shouldPushOutbound = gate.allowed
-
-        const targetRoute =
-          currentGoal.domain === 'study'
-            ? '/hoc-tap'
-            : currentGoal.domain === 'finance'
-              ? '/chi-tieu'
-              : currentGoal.domain === 'mcp'
-                ? '/ket-noi'
-                : currentGoal.domain === 'os'
-                  ? '/hoat-dong-nen'
-                  : '/'
-
-        action = await createPreparedAction(client, {
-          ownerId,
-          signalId: signal.id,
-          actionClass: decision.actionClass,
-          tier: decision.tier,
-          riskLevel:
-            decision.tier === 'L3'
-              ? 'high'
-              : decision.severity === 'urgent'
-                ? 'high'
-                : decision.severity === 'attention'
-                  ? 'medium'
-                  : 'low',
-          title: decision.title || currentGoal.title,
-          summary: decision.summary || decision.reason,
-          whyNow: decision.whyNow || decision.reason,
-          sourceLabel: decision.fallbackUsed ? 'Tổng hợp' : 'AI',
-          targetRoute,
-          forwardPayload: {
-            domain: currentGoal.domain,
-            goalId,
-            goalTitle: currentGoal.title,
-            citations: decision.citations,
-            epistemicGaps: decision.epistemicGaps,
-            microActions: decision.microActions,
-            receiptSummary: decision.receiptSummary,
-            connectorHint: decision.connectorHint ?? null,
-            evidenceHash: digest.evidenceHash,
-          },
+          decision: 'silent',
+          title: currentGoal.title,
+          reason: decision.reason,
+          skipNotify: true,
         })
       }
-    } else if (!skippedStage0 || opts.force) {
-      await recordAttentionDecision(client, ownerId, {
-        signalType:
-          decision.decision === 'wait_until' ? 'goal.self_scheduled_wait' : 'goal.evaluated_silent',
-        domain: currentGoal.domain,
-        decision: 'silent',
-        title: currentGoal.title,
-        reason: decision.reason,
-        skipNotify: true,
+
+      const updatedGoal = mapGoalRow(savedRow)
+      const briefing = await synthesizeBriefing(client, ownerId, { now })
+      await notifyOwnerEvent(client, ownerId, 'goal', {
+        domain: updatedGoal.domain,
+        title: updatedGoal.title,
+        severity: decision.severity,
+        payload: {
+          goalId: updatedGoal.id,
+          decision: decision.decision,
+          nextCheckAt: updatedGoal.nextCheckAt,
+        },
       })
+      await notifyOwnerEvent(client, ownerId, 'briefing', {
+        ambientState: briefing.ambientState,
+        summary: briefing.summary,
+        payload: { pendingDecisions: briefing.pulse.pendingDecisions },
+      })
+      return { goal: updatedGoal, action, shouldPushOutbound, briefing }
+    })
+
+    if (!txResult) return null
+
+    if (txResult.shouldPushOutbound && txResult.action && !opts.skipOutbound) {
+      await dispatchOutboundAlerts(pool, ownerId, {
+        title: txResult.action.title,
+        summary: txResult.action.summary,
+        severity: decision.severity,
+        citations: decision.citations,
+        epistemicGaps: decision.epistemicGaps,
+        checklist: decision.receiptSummary,
+        deepLink: txResult.action.targetRoute ?? '/',
+      }).catch(() => {})
     }
 
-    const updatedGoal = mapGoalRow(savedRow)
-    const briefing = await synthesizeBriefing(client, ownerId, { now })
-    await notifyOwnerEvent(client, ownerId, 'goal', {
-      domain: updatedGoal.domain,
-      title: updatedGoal.title,
-      severity: decision.severity,
-      payload: {
-        goalId: updatedGoal.id,
-        decision: decision.decision,
-        nextCheckAt: updatedGoal.nextCheckAt,
-      },
-    })
-    await notifyOwnerEvent(client, ownerId, 'briefing', {
-      ambientState: briefing.ambientState,
-      summary: briefing.summary,
-      payload: { pendingDecisions: briefing.pulse.pendingDecisions },
-    })
-    return { goal: updatedGoal, action, shouldPushOutbound, briefing, concurrentSkip: false }
-  })
-
-  if (!txResult) return null
-
-  if (txResult.shouldPushOutbound && txResult.action && !opts.skipOutbound) {
-    await dispatchOutboundAlerts(pool, ownerId, {
-      title: txResult.action.title,
-      summary: txResult.action.summary,
-      severity: decision.severity,
-      citations: decision.citations,
-      epistemicGaps: decision.epistemicGaps,
-      checklist: decision.receiptSummary,
-      deepLink: txResult.action.targetRoute ?? '/',
-    }).catch(() => {})
-  }
-
-  return {
-    goal: txResult.goal,
-    decision,
-    action: txResult.action,
-    evidenceHash: digest.evidenceHash,
-    skippedStage0: skippedStage0 || txResult.concurrentSkip,
-    briefing: txResult.briefing,
+    return {
+      goal: txResult.goal,
+      decision,
+      action: txResult.action,
+      evidenceHash: digest.evidenceHash,
+      skippedStage0,
+      briefing: txResult.briefing,
+    }
+  } finally {
+    inFlightGoalEvaluations.delete(flightKey)
   }
 }
 
@@ -567,13 +586,24 @@ export function registerGoalsModule(
         const cfg = readRpdBudgetConfig()
         await boss.createQueue(GOAL_RECHECK_QUEUE)
         await boss.work(GOAL_RECHECK_QUEUE, { pollingIntervalSeconds: 30 }, async () => {
-          const { rows } = await pool.query<{ id: string; owner_id: string }>(
-            `SELECT id, owner_id FROM standing_goals
-             WHERE status = 'active'
-               AND (next_check_at IS NULL OR next_check_at <= now())
-             ORDER BY next_check_at ASC NULLS FIRST
-             LIMIT 50`,
-          )
+          const rows = await transaction(pool, async (client: PoolClient) => {
+            const { rows: claimed } = await client.query<{ id: string; owner_id: string }>(
+              `WITH picked AS (
+                 SELECT id, owner_id FROM standing_goals
+                 WHERE status = 'active'
+                   AND (next_check_at IS NULL OR next_check_at <= now())
+                 ORDER BY next_check_at ASC NULLS FIRST
+                 LIMIT 50
+                 FOR UPDATE SKIP LOCKED
+               )
+               UPDATE standing_goals g
+               SET next_check_at = now() + interval '10 minutes', updated_at = now()
+               FROM picked
+               WHERE g.id = picked.id
+               RETURNING g.id, g.owner_id`,
+            )
+            return claimed
+          })
           const exhaustedOwners = new Set<string>()
           for (const row of rows) {
             if (exhaustedOwners.has(row.owner_id)) continue

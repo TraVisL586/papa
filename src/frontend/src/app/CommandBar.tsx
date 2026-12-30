@@ -35,13 +35,17 @@ export function CommandBar({
 }) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const [navMode, setNavMode] = useState<'keyboard' | 'pointer'>('keyboard')
   const inputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
+  const didExecuteRef = useRef(false)
+  const itemRefs = useRef<Map<number, HTMLButtonElement | null>>(new Map())
 
   useEffect(() => {
     const dialog = dialogRef.current
     if (open) {
+      didExecuteRef.current = false
       triggerRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null
       setQuery('')
@@ -50,7 +54,9 @@ export function CommandBar({
       window.setTimeout(() => inputRef.current?.focus(), 0)
     } else if (dialog?.open) {
       dialog.close()
-      window.setTimeout(() => triggerRef.current?.focus(), 0)
+      if (!didExecuteRef.current) {
+        window.setTimeout(() => triggerRef.current?.focus(), 0)
+      }
     }
   }, [open])
 
@@ -221,7 +227,13 @@ export function CommandBar({
 
   useEffect(() => {
     setActiveIndex(0)
+    setNavMode('keyboard')
   }, [query])
+
+  useEffect(() => {
+    if (!open || navMode !== 'keyboard') return
+    itemRefs.current.get(activeIndex)?.scrollIntoView({ block: 'nearest' })
+  }, [open, activeIndex, navMode])
 
   if (!open) return <dialog ref={dialogRef} className="cmd-backdrop" aria-hidden="true" />
 
@@ -237,6 +249,7 @@ export function CommandBar({
 
   function execute(item: CommandAction | undefined) {
     if (!item) return
+    didExecuteRef.current = true
     onClose()
     item.run()
   }
@@ -265,6 +278,15 @@ export function CommandBar({
             ref={inputRef}
             type="text"
             value={query}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls="papa-cmd-listbox"
+            aria-activedescendant={
+              filtered.length
+                ? `papa-cmd-opt-${Math.min(activeIndex, filtered.length - 1)}`
+                : undefined
+            }
             placeholder="Tìm màn hình, mở Canvas, hoặc chạy kịch bản Demo…"
             aria-label="Tìm lệnh"
             onChange={(e) => setQuery(e.target.value)}
@@ -275,10 +297,14 @@ export function CommandBar({
                 onClose()
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault()
-                setActiveIndex((prev) => Math.min(prev + 1, Math.max(filtered.length - 1, 0)))
+                setNavMode('keyboard')
+                setActiveIndex((prev) => (filtered.length ? (prev + 1) % filtered.length : 0))
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault()
-                setActiveIndex((prev) => Math.max(prev - 1, 0))
+                setNavMode('keyboard')
+                setActiveIndex((prev) =>
+                  filtered.length ? (prev - 1 + filtered.length) % filtered.length : 0,
+                )
               } else if (e.key === 'Enter') {
                 e.preventDefault()
                 execute(filtered[activeIndex])
@@ -288,7 +314,12 @@ export function CommandBar({
           <span className="papa-kbd">Esc</span>
         </div>
 
-        <div className="cmd-list" role="listbox">
+        <div
+          id="papa-cmd-listbox"
+          className="cmd-list"
+          role="listbox"
+          aria-label="Danh sách lệnh nhanh"
+        >
           {groups.length === 0 ? (
             <p className="papa-empty">Không tìm thấy lệnh phù hợp.</p>
           ) : (
@@ -298,12 +329,20 @@ export function CommandBar({
                 {group.items.map(({ action, index }) => (
                   <button
                     key={action.id}
+                    id={`papa-cmd-opt-${index}`}
+                    ref={(node) => {
+                      if (node) itemRefs.current.set(index, node)
+                      else itemRefs.current.delete(index)
+                    }}
                     type="button"
                     role="option"
                     aria-selected={index === activeIndex}
                     className="cmd-item"
                     data-active={index === activeIndex ? 'true' : undefined}
-                    onMouseEnter={() => setActiveIndex(index)}
+                    onMouseMove={() => {
+                      if (navMode !== 'pointer') setNavMode('pointer')
+                      if (activeIndex !== index) setActiveIndex(index)
+                    }}
                     onClick={() => execute(action)}
                   >
                     <span className="cmd-item-left">

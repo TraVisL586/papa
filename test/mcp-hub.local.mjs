@@ -117,7 +117,22 @@ try {
     headers: cookie ? { cookie } : {},
   })
 
-  // 4. Reject disallowed stdio executable
+  // 4. Reject stdio server without explicit risk acknowledgement, then reject disallowed executable
+  const unackedStdio = await app.inject({
+    method: 'POST',
+    url: '/api/mcp/servers',
+    headers: cookie ? { cookie } : {},
+    payload: {
+      slug: 'unacked-stdio',
+      name: 'Unacked Stdio',
+      transport: 'stdio',
+      command: 'node',
+      args: ['packages/papa-os-companion/server.mjs'],
+    },
+  })
+  assert.equal(unackedStdio.statusCode, 400)
+  assert.equal(unackedStdio.json().code, 'risk-ack-required')
+
   const blockedCmd = await app.inject({
     method: 'POST',
     url: '/api/mcp/servers',
@@ -128,6 +143,7 @@ try {
       transport: 'stdio',
       command: 'cmd.exe',
       args: ['/c', 'whoami'],
+      riskAcknowledged: true,
     },
   })
   assert.equal(blockedCmd.statusCode, 400)
@@ -146,6 +162,7 @@ try {
       command: 'node',
       args: ['packages/papa-os-companion/server.mjs'],
       enabled: true,
+      riskAcknowledged: true,
     },
   })
   assert.equal(added.statusCode, 201)

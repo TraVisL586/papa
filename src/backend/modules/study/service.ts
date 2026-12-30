@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import type { PgBoss } from 'pg-boss'
 import { transaction } from '../../platform/transaction.mjs'
+import { redactSecrets } from '../byok/crypto.ts'
 import { safeFetch, validateSafeEndpointUrl } from '../byok/providers.ts'
 import { emitLifeSignal } from '../proactive/signal-bus.ts'
 import { parseIcsDeadlines, type ParsedIcsDeadline } from './ics-parser.ts'
@@ -150,6 +151,46 @@ export async function ingestParsedDeadlines(
   return { upserted, signaled, totalParsed: parsed.length }
 }
 
+const MAX_ICS_BYTES = 2_000_000
+
+async function readResponseTextWithByteCap(res: Response, maxBytes: number): Promise<string> {
+  const contentLength = res.headers.get('content-length')
+  if (contentLength) {
+    const parsedLen = Number(contentLength)
+    if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
+      await res.body?.cancel().catch(() => {})
+      throw new Error('ICS payload exceeds 2 MB limit')
+    }
+  }
+  if (!res.body) {
+    const text = await res.text()
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error('ICS payload exceeds 2 MB limit')
+    }
+    return text
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        throw new Error('ICS payload exceeds 2 MB limit')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const merged = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)))
+  return merged.toString('utf8')
+}
+
 export async function syncRemoteIcsFeed(
   pool: Pool,
   ownerId: string,
@@ -178,8 +219,7 @@ export async function syncRemoteIcsFeed(
       { allowLoopback: false },
     )
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const rawIcs = await res.text()
-    if (rawIcs.length > 2_000_000) throw new Error('ICS payload exceeds 2 MB limit')
+    const rawIcs = await readResponseTextWithByteCap(res, MAX_ICS_BYTES)
     const parsed = parseIcsDeadlines(rawIcs)
     return await ingestParsedDeadlines(pool, ownerId, feedId, parsed, {
       sourceLabel: 'Thật',
@@ -187,7 +227,10 @@ export async function syncRemoteIcsFeed(
     })
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : 'Sync failed'
-    const msg = rawMsg.replace(/https?:\/\/[^\s?#]+[?#][^\s]*/gi, '[redacted-url]').slice(0, 200)
+    const msg = redactSecrets(
+      rawMsg.replace(/https?:\/\/[^\s?#]+[?#][^\s]*/gi, '[redacted-url]'),
+      [],
+    ).slice(0, 200)
     await pool.query(
       `UPDATE study_ics_feeds SET last_error = $3, updated_at = now()
        WHERE id = $1::uuid AND owner_id = $2`,

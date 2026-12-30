@@ -424,7 +424,8 @@ textarea:focus-visible {
   border-top: 1px solid var(--line);
   margin: 0.2rem 0;
 }
-main {
+main,
+.page-main {
   width: 100%;
   max-width: 70rem;
   min-width: 0;
@@ -640,7 +641,7 @@ h2 {
   background: var(--primary-soft);
   border: 1px solid color-mix(in srgb, var(--accent-dark) 18%, transparent);
 }
-.top nav .account-google-badge svg {
+:is(.top nav, .harness-account-popover) .account-google-badge svg {
   width: 0.75rem;
   height: 0.75rem;
 }
@@ -665,7 +666,7 @@ h2 {
   gap: 0.15rem;
   width: 100%;
 }
-.top nav .account-menu-panel .account-menu-item {
+:is(.top nav .account-menu-panel, .harness-account-popover) .account-menu-item {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -686,44 +687,54 @@ h2 {
     background 140ms ease,
     color 140ms ease;
 }
-.top nav .account-menu-panel .account-menu-item svg {
+:is(.top nav .account-menu-panel, .harness-account-popover) .account-menu-item svg {
   width: 1.1rem;
   height: 1.1rem;
+  flex-shrink: 0;
   color: var(--muted);
   transition: color 140ms ease;
 }
-.top nav .account-menu-panel .account-menu-item:hover:not(:disabled) {
+:is(.top nav .account-menu-panel, .harness-account-popover)
+  .account-menu-item:hover:not(:disabled) {
   background: var(--tint);
   color: var(--ink);
   text-decoration: none;
 }
-.top nav .account-menu-panel .account-menu-item:hover:not(:disabled) svg {
+:is(.top nav .account-menu-panel, .harness-account-popover)
+  .account-menu-item:hover:not(:disabled)
+  svg {
   color: var(--accent-dark);
 }
-.top nav .account-menu-panel .account-menu-item[aria-current='page'] {
+:is(.top nav .account-menu-panel, .harness-account-popover)
+  .account-menu-item[aria-current='page'] {
   background: var(--primary-soft);
   color: var(--accent-dark);
   font-weight: 600;
   text-decoration: none;
 }
-.top nav .account-menu-panel .account-menu-item[aria-current='page'] svg {
+:is(.top nav .account-menu-panel, .harness-account-popover)
+  .account-menu-item[aria-current='page']
+  svg {
   color: var(--accent-dark);
 }
-.top nav .account-menu-panel .account-menu-item:focus-visible {
+:is(.top nav .account-menu-panel, .harness-account-popover) .account-menu-item:focus-visible {
   outline: 2px solid var(--accent-dark);
   outline-offset: -2px;
 }
-.top nav .account-menu-panel .account-menu-danger {
+:is(.top nav .account-menu-panel, .harness-account-popover) .account-menu-danger {
   color: var(--danger);
 }
-.top nav .account-menu-panel .account-menu-danger svg {
+:is(.top nav .account-menu-panel, .harness-account-popover) .account-menu-danger svg {
   color: var(--danger);
 }
-.top nav .account-menu-panel .account-menu-danger:hover:not(:disabled) {
+:is(.top nav .account-menu-panel, .harness-account-popover)
+  .account-menu-danger:hover:not(:disabled) {
   background: var(--danger-soft);
   color: var(--danger-hover);
 }
-.top nav .account-menu-panel .account-menu-danger:hover:not(:disabled) svg {
+:is(.top nav .account-menu-panel, .harness-account-popover)
+  .account-menu-danger:hover:not(:disabled)
+  svg {
   color: var(--danger-hover);
 }
 .account-inline-note {
@@ -787,6 +798,7 @@ h2 {
   border-radius: var(--ds-r-inner);
   background: var(--card);
   border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
 }
 .calendar-change-form fieldset {
   border: 0;
@@ -1573,6 +1585,12 @@ small {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  text-decoration: none;
+  font-weight: 500;
+}
+.case-back:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 .chat-shell {
   height: var(--visible-height, 100dvh);
@@ -1938,6 +1956,12 @@ small {
   align-items: center;
   min-height: 44px;
   font-weight: 600;
+  text-decoration: none;
+}
+.payment-links a:hover,
+.secondary-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 .payment-tips {
   margin: 0.5rem 0 0;
@@ -2393,6 +2417,8 @@ small {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  text-decoration: none;
+  font-weight: 500;
 }
 .personal-profile-head,
 .calendar-week-head {
@@ -2671,6 +2697,13 @@ small {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  color: var(--ink-primary);
+  text-decoration: none;
+}
+.calendar-event a:hover {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 .calendar-agenda li[data-state='cancelled'] .calendar-event {
   border-color: var(--line);
@@ -2803,7 +2836,6 @@ small {
   background: transparent;
 }
 .prompts button.secondary,
-.source-label strong,
 .agent-quick-action {
   background: var(--tint);
   color: var(--primary);

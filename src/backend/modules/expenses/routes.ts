@@ -9,6 +9,7 @@ import {
   currentMonthKey,
   emitBudgetThresholdIfNeeded,
   emitDueBillSignals,
+  formatPgDate,
   logExpenseEntry,
 } from './service.ts'
 
@@ -174,10 +175,7 @@ export function registerExpensesModule(
         amountVnd: Number(b.amount_vnd),
         category: b.category,
         dueDay: b.due_day,
-        nextDueDate:
-          b.next_due_date instanceof Date
-            ? b.next_due_date.toISOString().slice(0, 10)
-            : String(b.next_due_date).slice(0, 10),
+        nextDueDate: formatPgDate(b.next_due_date),
         active: b.active,
         lastPaidAt: b.last_paid_at ? b.last_paid_at.toISOString() : null,
         version: b.version,
@@ -225,10 +223,7 @@ export function registerExpensesModule(
         amountVnd: Number(bill.amount_vnd),
         category: bill.category,
         dueDay: bill.due_day,
-        nextDueDate:
-          bill.next_due_date instanceof Date
-            ? bill.next_due_date.toISOString().slice(0, 10)
-            : String(bill.next_due_date).slice(0, 10),
+        nextDueDate: formatPgDate(bill.next_due_date),
         active: bill.active,
         version: bill.version,
       }
@@ -265,11 +260,7 @@ export function registerExpensesModule(
         .send({ code: 'version-conflict', error: 'Hóa đơn đã được cập nhật trước đó.' })
     }
 
-    const nextDate =
-      body.data.nextDueDate ??
-      (existing.next_due_date instanceof Date
-        ? existing.next_due_date.toISOString().slice(0, 10)
-        : String(existing.next_due_date).slice(0, 10))
+    const nextDate = body.data.nextDueDate ?? formatPgDate(existing.next_due_date)
     const updated = await transaction(pool, async (client: PoolClient) => {
       const {
         rows: [row],
@@ -313,10 +304,7 @@ export function registerExpensesModule(
         amountVnd: Number(updated.amount_vnd),
         category: updated.category,
         dueDay: updated.due_day,
-        nextDueDate:
-          updated.next_due_date instanceof Date
-            ? updated.next_due_date.toISOString().slice(0, 10)
-            : String(updated.next_due_date).slice(0, 10),
+        nextDueDate: formatPgDate(updated.next_due_date),
         active: updated.active,
         version: updated.version,
       },
@@ -341,18 +329,19 @@ export function registerExpensesModule(
         category: string
         due_day: number
         next_due_date: Date | string
+        active: boolean
         version: number
       }>('SELECT * FROM recurring_bills WHERE id = $1::uuid AND owner_id = $2 FOR UPDATE', [
         params.data.id,
         ownerId,
       ])
       if (!bill) return { status: 404 as const }
-      if (bill.version !== body.data.version) return { status: 409 as const }
+      if (!bill.active) return { status: 409 as const, code: 'bill-inactive' as const }
+      if (bill.version !== body.data.version) {
+        return { status: 409 as const, code: 'version-conflict' as const }
+      }
 
-      const currentDue =
-        bill.next_due_date instanceof Date
-          ? bill.next_due_date.toISOString().slice(0, 10)
-          : String(bill.next_due_date).slice(0, 10)
+      const currentDue = formatPgDate(bill.next_due_date)
       const nextDue = advanceMonthDate(currentDue, bill.due_day)
 
       await client.query(
@@ -382,16 +371,13 @@ export function registerExpensesModule(
           id: updated.id,
           label: updated.label,
           amountVnd: Number(updated.amount_vnd),
-          nextDueDate:
-            updated.next_due_date instanceof Date
-              ? updated.next_due_date.toISOString().slice(0, 10)
-              : String(updated.next_due_date).slice(0, 10),
+          nextDueDate: formatPgDate(updated.next_due_date),
           version: updated.version,
         },
       }
     })
     if (outcome.status === 404) return reply.code(404).send({ code: 'not-found' })
-    if (outcome.status === 409) return reply.code(409).send({ code: 'version-conflict' })
+    if (outcome.status === 409) return reply.code(409).send({ code: outcome.code })
     return { bill: outcome.bill, summary: await computeExpenseSummary(pool, ownerId) }
   })
 
@@ -434,13 +420,16 @@ export function registerExpensesModule(
     const parsed = UpsertBudgetSchema.safeParse(request.body)
     if (!parsed.success) return reply.code(400).send({ code: 'invalid-budget' })
     const monthKey = parsed.data.monthKey ?? currentMonthKey()
-    await pool.query(
-      `INSERT INTO monthly_budgets (owner_id, month_key, category, limit_vnd, updated_at)
-       VALUES ($1, $2, $3, $4::bigint, now())
-       ON CONFLICT (owner_id, month_key, category) DO UPDATE SET
-         limit_vnd = EXCLUDED.limit_vnd, updated_at = now()`,
-      [ownerId, monthKey, parsed.data.category, parsed.data.limitVnd],
-    )
+    await transaction(pool, async (client: PoolClient) => {
+      await client.query(
+        `INSERT INTO monthly_budgets (owner_id, month_key, category, limit_vnd, updated_at)
+         VALUES ($1, $2, $3, $4::bigint, now())
+         ON CONFLICT (owner_id, month_key, category) DO UPDATE SET
+           limit_vnd = EXCLUDED.limit_vnd, updated_at = now()`,
+        [ownerId, monthKey, parsed.data.category, parsed.data.limitVnd],
+      )
+      await emitBudgetThresholdIfNeeded(client, ownerId, monthKey, { boss })
+    })
     return { ok: true, summary: await computeExpenseSummary(pool, ownerId, monthKey) }
   })
 }

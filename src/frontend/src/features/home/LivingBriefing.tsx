@@ -498,7 +498,7 @@ export function LivingBriefing({
         </div>
         {onOpenDrawer && items.length > 0 && (
           <button type="button" className="papa-btn-ghost papa-btn-sm" onClick={onOpenDrawer}>
-            Xem đề xuất ({items.length})
+            Xem đề xuất ({pulse.pendingDecisions || items.length})
           </button>
         )}
       </div>

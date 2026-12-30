@@ -9,11 +9,12 @@ import {
   type StandingGoal,
   type WorthActingDecision,
 } from '../../../shared/proactive.ts'
+import { redactSecrets } from '../byok/crypto.ts'
 import { resolveModelForOwner } from '../byok/providers.ts'
 import { modelFromEnvironment } from '../agent/harness/ai-provider.ts'
 import { isWithinQuietHours, readOwnerAttentionConfig } from './attention-gate.ts'
 import { DECISION_PROVIDER_ID, evaluateProactiveDecisionGate } from './decision-gate.ts'
-import { recordLlmRpdUsage, recordLlmUsageTokens, tryReserveBackgroundRpd } from './rpd-budget.ts'
+import { recordLlmUsageTokens, tryReserveBackgroundRpd } from './rpd-budget.ts'
 import type { DbQueryable } from './signal-bus.ts'
 import type { EvidenceDigest } from './synthesizer.ts'
 
@@ -668,28 +669,15 @@ export async function evaluateWorthActingOn(
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(25_000),
     })
-    if (isFallbackModel) {
-      await recordLlmRpdUsage(pool, {
-        ownerId,
-        provider: targetProvider,
-        modelId: targetModelId,
-        purpose: 'triage_pass1',
-        count: 1,
-        promptTokens: result.usage?.inputTokens ?? 0,
-        completionTokens: result.usage?.outputTokens ?? 0,
-        now,
-      }).catch(() => {})
-    } else {
-      await recordLlmUsageTokens(pool, {
-        ownerId,
-        provider: targetProvider,
-        modelId: targetModelId,
-        purpose: 'triage_pass1',
-        promptTokens: result.usage?.inputTokens ?? 0,
-        completionTokens: result.usage?.outputTokens ?? 0,
-        now,
-      }).catch(() => {})
-    }
+    await recordLlmUsageTokens(pool, {
+      ownerId,
+      provider: targetProvider,
+      modelId: targetModelId,
+      purpose: 'triage_pass1',
+      promptTokens: result.usage?.inputTokens ?? 0,
+      completionTokens: result.usage?.outputTokens ?? 0,
+      now,
+    }).catch(() => {})
     const jsonText = extractFirstJsonObject(result.text)
     if (!jsonText) {
       throw new Error('Model returned no JSON object')
@@ -713,6 +701,15 @@ export async function evaluateWorthActingOn(
       safeDecision = await invokeStage2(resolved.model, resolved.provider, resolved.modelId, false)
     } catch (primaryErr) {
       if (!resolved.fallback) throw primaryErr
+      const reservedFallback = await tryReserveBackgroundRpd(pool, {
+        ownerId,
+        provider: resolved.fallback.provider,
+        modelId: resolved.fallback.modelId,
+        purpose: 'triage_pass1',
+        count: 1,
+        now,
+      }).catch(() => false)
+      if (!reservedFallback) throw primaryErr
       usedFallbackModel = true
       activeModel = resolved.fallback.model
       activeProvider = resolved.fallback.provider
@@ -813,7 +810,11 @@ export async function evaluateWorthActingOn(
       decision: safeDecision,
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message.slice(0, 100) : 'LLM judge error'
+    const rawMsg = err instanceof Error ? err.message : 'LLM judge error'
+    const msg = redactSecrets(rawMsg.replace(/https?:\/\/[^\s?#]+[?#][^\s]*/gi, '[redacted-url]'), [
+      ...(resolved.secretValues ?? []),
+      ...(resolved.fallback?.secretValues ?? []),
+    ]).slice(0, 100)
     return {
       skippedStage0: false,
       criticRan,

@@ -15,6 +15,11 @@ function readNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null
 }
 
+function resolveSourceLabel(payload: Record<string, unknown>): string {
+  const raw = typeof payload.sourceLabel === 'string' ? payload.sourceLabel.trim() : ''
+  return raw || 'Thật'
+}
+
 async function findNextFreeCalendarWindow(
   db: DbQueryable,
   ownerId: string,
@@ -115,7 +120,7 @@ export async function runStudyDeadlineRipple(
     title: `[${courseName}] ${title} (còn ~${hoursLeft}h)`,
     summary: `Đồng bộ lịch học .ics phát hiện deadline "${title}" hạn ${new Date(dueAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}.${slotHint}`,
     whyNow: `Chỉ còn khoảng ${hoursLeft} giờ trước hạn nộp và đã đối chiếu lịch trống cá nhân.`,
-    sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel : 'Thật',
+    sourceLabel: resolveSourceLabel(payload),
     targetRoute: '/hoc-tap',
     replaceExistingClass: false,
     forwardPayload: {
@@ -158,7 +163,7 @@ export async function runExpenseBudgetRipple(
       title: `Sắp đến hạn: ${label} (${formatVnd(amountVnd)})`,
       summary: `Hóa đơn định kỳ "${label}" đến hạn ngày ${dueDate}. Mở mục Chi tiêu để xác nhận đã thanh toán khi hoàn tất.`,
       whyNow: 'Hóa đơn định kỳ nằm trong ngưỡng nhắc 72 giờ.',
-      sourceLabel: 'Thật',
+      sourceLabel: resolveSourceLabel(payload),
       targetRoute: '/chi-tieu',
       forwardPayload: {
         domain: 'finance',
@@ -202,7 +207,7 @@ export async function runExpenseBudgetRipple(
     title: `Chi tiêu tháng ${summary.monthKey} đạt ${pct}% hạn mức`,
     summary: `Bạn đã chi ${formatVnd(expenseVnd)} trên hạn mức ${formatVnd(budgetLimitVnd ?? 0)}${summary.upcomingBillsTotalVnd > 0 ? `. Ngoài ra còn ${formatVnd(summary.upcomingBillsTotalVnd)} hóa đơn sắp đến hạn.` : '.'}`,
     whyNow: `Vượt ngưỡng cảnh báo ${pct >= 100 ? '100%' : '80%'} từ sổ chi tiêu thực tế.`,
-    sourceLabel: 'Thật',
+    sourceLabel: resolveSourceLabel(payload),
     targetRoute: '/chi-tieu',
     replaceExistingClass: true,
     forwardPayload: {
@@ -296,7 +301,7 @@ export async function runCalendarCommuteRainCascade(
         whyNow: rainLikely
           ? 'Thời tiết có mưa trên tuyến di chuyển.'
           : 'Khoảng trống giữa 2 lịch bị sát.',
-        sourceLabel: 'Thật',
+        sourceLabel: resolveSourceLabel(payload),
         targetRoute: '/ca-nhan',
         forwardPayload: {
           domain: 'personal',
@@ -323,7 +328,7 @@ export async function runCalendarCommuteRainCascade(
         title: `Cộng +${bufferMinutes} phút xuất phát sớm cho "${eventTitle}"`,
         summary: reasonText,
         whyNow: rainLikely ? 'Dự báo mưa dọc tuyến di chuyển.' : 'Khoảng trống giữa lịch quá ngắn.',
-        sourceLabel: 'Thật',
+        sourceLabel: resolveSourceLabel(payload),
         targetRoute: '/ca-nhan',
         replaceExistingClass: true,
         forwardPayload: {
@@ -372,7 +377,7 @@ export async function runCalendarCommuteRainCascade(
       title: `Cập nhật giờ hẹn trên Google Calendar (${eventTitle})`,
       summary: `Đề xuất dời lịch "${eventTitle}" và gửi cập nhật tới người tham dự. Hành động mức L3 luôn yêu cầu bạn xác nhận trực tiếp.`,
       whyNow: 'Thay đổi lịch ngoài hệ thống ảnh hưởng tới người tham dự (khóa cứng L3).',
-      sourceLabel: 'Thật',
+      sourceLabel: resolveSourceLabel(payload),
       targetRoute: '/ca-nhan',
       replaceExistingClass: true,
       forwardPayload: {
@@ -510,7 +515,7 @@ export async function runMemoryCascade(
     title: `Gợi ý cá nhân hóa từ bộ nhớ: ${prefLabel.slice(0, 60)}`,
     summary: `PAPA đã ghi nhận sở thích "${prefLabel}" để ưu tiên nhắc việc và sắp xếp lịch phù hợp hơn. Bạn có thể tắt AI Memory bất kỳ lúc nào để xóa sạch.`,
     whyNow: `Suy diễn từ bộ nhớ hội thoại "${prefLabel}".`,
-    sourceLabel: 'Thật',
+    sourceLabel: resolveSourceLabel(payload),
     targetRoute: '/tai-khoan',
     replaceExistingClass: true,
     forwardPayload: {
@@ -531,25 +536,101 @@ export async function purgeMemoryDerivedData(
   deletedAttentionLogs: number
   briefing: ProactiveBriefing
 }> {
-  const actionsRes = await db.query(
+  const actionsRes = await db.query<{ id: string }>(
     `DELETE FROM proactive_action_ledger
      WHERE owner_id = $1
        AND (
          action_class IN ('memory_derived_match', 'memory_cascade')
          OR forward_payload->>'domain' = 'memory'
-       )`,
+       )
+     RETURNING id`,
     [ownerId],
   )
+  const deletedActionIds = new Set(actionsRes.rows.map((r) => r.id))
   const logsRes = await db.query(
     `DELETE FROM proactive_attention_log
      WHERE owner_id = $1 AND (domain = 'memory' OR signal_type LIKE 'memory.%')`,
     [ownerId],
   )
-  const signalsRes = await db.query(
+  const signalsRes = await db.query<{ id: string }>(
     `DELETE FROM life_signals
-     WHERE owner_id = $1 AND (domain = 'memory' OR signal_type LIKE 'memory.%')`,
+     WHERE owner_id = $1 AND (domain = 'memory' OR signal_type LIKE 'memory.%')
+     RETURNING id`,
     [ownerId],
   )
+  const deletedSignalIds = new Set(signalsRes.rows.map((r) => r.id))
+
+  // Strip memory-derived items & signal IDs from ALL historical proactive_briefings rows.
+  const briefingRows = await db.query<{
+    id: string
+    items: unknown
+    signal_ids: string[] | null
+    pulse: Record<string, unknown> | null
+    summary: string
+  }>(
+    `SELECT id, items, signal_ids, pulse, summary
+     FROM proactive_briefings
+     WHERE owner_id = $1`,
+    [ownerId],
+  )
+  for (const row of briefingRows.rows) {
+    const rawItems = Array.isArray(row.items) ? row.items : []
+    const nextItems = rawItems.filter((entry) => {
+      if (!entry || typeof entry !== 'object') return false
+      const item = entry as Record<string, unknown>
+      if (typeof item.id === 'string' && deletedActionIds.has(item.id)) return false
+      if (
+        item.actionClass === 'memory_derived_match' ||
+        item.actionClass === 'memory_cascade' ||
+        item.domain === 'memory'
+      ) {
+        return false
+      }
+      return true
+    })
+    const rawSignalIds = Array.isArray(row.signal_ids) ? row.signal_ids : []
+    const nextSignalIds = rawSignalIds.filter((sid) => !deletedSignalIds.has(sid))
+    const itemsRemoved = rawItems.length - nextItems.length
+    const signalsRemoved = rawSignalIds.length - nextSignalIds.length
+    if (itemsRemoved > 0 || signalsRemoved > 0) {
+      const pendingCount = nextItems.filter((item) =>
+        !item || typeof item !== 'object'
+          ? false
+          : (item as Record<string, unknown>).status === 'prepared' ||
+            (item as Record<string, unknown>).status === undefined,
+      ).length
+      const nextPulse =
+        row.pulse && typeof row.pulse === 'object'
+          ? {
+              ...row.pulse,
+              pendingDecisions: pendingCount,
+            }
+          : row.pulse
+      const nextSummary =
+        itemsRemoved > 0
+          ? pendingCount === 0
+            ? 'Không còn đề xuất nào đang chờ xử lý.'
+            : `Có ${pendingCount} đề xuất sẵn sàng.`
+          : row.summary
+      await db.query(
+        `UPDATE proactive_briefings
+         SET items = $3::jsonb,
+             signal_ids = $4::uuid[],
+             pulse = $5::jsonb,
+             summary = $6
+         WHERE id = $1::uuid AND owner_id = $2`,
+        [
+          row.id,
+          ownerId,
+          JSON.stringify(nextItems),
+          nextSignalIds,
+          JSON.stringify(nextPulse ?? {}),
+          nextSummary,
+        ],
+      )
+    }
+  }
+
   await db.query(
     `UPDATE autonomy_policies
      SET promotion_offered_at = NULL, consecutive_approved = 0, updated_at = now()

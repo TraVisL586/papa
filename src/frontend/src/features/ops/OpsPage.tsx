@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   createGoal,
   deleteGoal,
@@ -10,6 +10,7 @@ import {
   updateAiUsageBudget,
   updateGoal,
 } from '../../shared/proactive/api'
+import { useConfirmDialog } from '../../shared/proactive/ConfirmDialog'
 import type {
   AiUsageBudgetMode,
   AiUsageBudgetStatus,
@@ -60,6 +61,26 @@ const DECISION_LABEL: Record<SilentLogEntry['decision'], string> = {
   capped_daily_budget: 'Chạm trần ngày',
   cooldown_briefing_only: 'Gộp Briefing',
 }
+
+const DOMAIN_LABEL: Record<string, string> = {
+  study: 'Học tập',
+  finance: 'Chi tiêu',
+  personal: 'Cá nhân',
+  mcp: 'MCP',
+  os: 'OS',
+  system: 'Hệ thống',
+  calendar: 'Lịch',
+  shopping: 'Mua sắm',
+  workshop: 'Sự kiện',
+}
+
+const GOAL_DECISION_LABEL: Record<string, string> = {
+  act: 'Đề xuất hành động',
+  wait_until: 'Chờ đến lịch',
+  silent: 'Giữ im lặng',
+}
+
+type NoticeBanner = { text: string; tone: 'success' | 'danger' }
 
 type Job = {
   id: string
@@ -123,6 +144,8 @@ const GATE_STATUS_META: Record<DecisionGateStatus['status'], { label: string; to
 }
 
 export function OpsPage({ embedded = false }: { embedded?: boolean }) {
+  const confirm = useConfirmDialog()
+  const budgetDirtyRef = useRef(false)
   const [jobs, setJobs] = useState<Job[]>()
   const [goals, setGoals] = useState<StandingGoal[]>([])
   const [silentLog, setSilentLog] = useState<SilentLogEntry[]>([])
@@ -134,10 +157,10 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
   const [tokenLimitInput, setTokenLimitInput] = useState('2000000')
   const [reservePctInput, setReservePctInput] = useState('15')
   const [savingBudget, setSavingBudget] = useState(false)
-  const [budgetNotice, setBudgetNotice] = useState('')
+  const [budgetNotice, setBudgetNotice] = useState<NoticeBanner | null>(null)
   const [filter, setFilter] = useState<OpsFilter>('all')
   const [report, setReport] = useState('')
-  const [goalNotice, setGoalNotice] = useState('')
+  const [goalNotice, setGoalNotice] = useState<NoticeBanner | null>(null)
   const [busyGoalId, setBusyGoalId] = useState<string | null>(null)
 
   const [newTitle, setNewTitle] = useState('')
@@ -155,14 +178,19 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
       ])
       if (response.ok) {
         const data: { jobs: Job[] } = await response.json()
-        if (!signal?.aborted) setJobs(data.jobs)
+        if (!signal?.aborted) {
+          setJobs(data.jobs)
+          setReport('')
+        }
+      } else if (!signal?.aborted) {
+        setReport('Chưa tải được hoạt động nền. Hãy thử lại.')
       }
       if (!signal?.aborted) {
         setGoals(goalList)
         setSilentLog(silentEntries)
         setUsage(usageStatus)
         setDecisionGate(gateStatus)
-        if (usageStatus) {
+        if (usageStatus && !budgetDirtyRef.current) {
           setBudgetModeInput(usageStatus.budgetMode)
           setReqLimitInput(String(usageStatus.dailyBudget))
           setSpendLimitInput(usageStatus.dailySpendLimitUsd.toFixed(2))
@@ -184,20 +212,29 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => {
     const controller = new AbortController()
     const onWake = () => void refresh(controller.signal)
-    document.addEventListener('visibilitychange', onWake)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void refresh(controller.signal)
+    }
+    const onDemoReset = () => {
+      budgetDirtyRef.current = false
+      void refresh(controller.signal)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('papa:attention-refresh', onWake)
     window.addEventListener('papa:briefing-refresh', onWake)
     window.addEventListener('papa:goals-refresh', onWake)
     window.addEventListener('papa:ai-usage-refresh', onWake)
     window.addEventListener('papa:rpd-refresh', onWake)
+    window.addEventListener('papa:demo-reset', onDemoReset)
     return () => {
       controller.abort()
-      document.removeEventListener('visibilitychange', onWake)
+      document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('papa:attention-refresh', onWake)
       window.removeEventListener('papa:briefing-refresh', onWake)
       window.removeEventListener('papa:goals-refresh', onWake)
       window.removeEventListener('papa:ai-usage-refresh', onWake)
       window.removeEventListener('papa:rpd-refresh', onWake)
+      window.removeEventListener('papa:demo-reset', onDemoReset)
     }
   }, [refresh])
 
@@ -205,7 +242,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
     e.preventDefault()
     if (!newTitle.trim()) return
     setBusyGoalId('new')
-    setGoalNotice('')
+    setGoalNotice(null)
     try {
       const created = await createGoal({
         title: newTitle.trim(),
@@ -216,12 +253,15 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
         contextNotes: '',
       })
       setNewTitle('')
-      setGoalNotice(`Đã tạo mục tiêu "${created.title}".`)
+      setGoalNotice({ text: `Đã tạo mục tiêu "${created.title}".`, tone: 'success' })
       window.dispatchEvent(new Event('papa:goals-refresh'))
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       await refresh()
     } catch (err) {
-      setGoalNotice(err instanceof Error ? err.message : 'Chưa tạo được mục tiêu.')
+      setGoalNotice({
+        text: err instanceof Error ? err.message : 'Chưa tạo được mục tiêu.',
+        tone: 'danger',
+      })
     } finally {
       setBusyGoalId(null)
     }
@@ -229,16 +269,24 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
 
   async function handleEvaluateGoal(goal: StandingGoal) {
     setBusyGoalId(goal.id)
-    setGoalNotice('')
+    setGoalNotice(null)
     try {
       const result = await evaluateGoal(goal.id)
-      setGoalNotice(`"${goal.title}" (${result.decision.decision}): ${result.decision.reason}`)
+      const decisionLabel =
+        GOAL_DECISION_LABEL[result.decision.decision] ?? result.decision.decision
+      setGoalNotice({
+        text: `"${goal.title}" (${decisionLabel}): ${result.decision.reason}`,
+        tone: 'success',
+      })
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       window.dispatchEvent(new Event('papa:ai-usage-refresh'))
       window.dispatchEvent(new Event('papa:rpd-refresh'))
       await refresh()
     } catch (err) {
-      setGoalNotice(err instanceof Error ? err.message : 'Chưa đánh giá được mục tiêu.')
+      setGoalNotice({
+        text: err instanceof Error ? err.message : 'Chưa đánh giá được mục tiêu.',
+        tone: 'danger',
+      })
     } finally {
       setBusyGoalId(null)
     }
@@ -246,28 +294,43 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
 
   async function handleToggleGoal(goal: StandingGoal) {
     setBusyGoalId(goal.id)
-    setGoalNotice('')
+    setGoalNotice(null)
     try {
       await updateGoal(goal.id, { status: goal.status === 'paused' ? 'active' : 'paused' })
       window.dispatchEvent(new Event('papa:goals-refresh'))
       await refresh()
     } catch (err) {
-      setGoalNotice(err instanceof Error ? err.message : 'Chưa cập nhật được trạng thái mục tiêu.')
+      setGoalNotice({
+        text: err instanceof Error ? err.message : 'Chưa cập nhật được trạng thái mục tiêu.',
+        tone: 'danger',
+      })
     } finally {
       setBusyGoalId(null)
     }
   }
 
   async function handleDeleteGoal(goal: StandingGoal) {
+    const ok = await confirm({
+      title: `Xóa mục tiêu "${goal.title}"?`,
+      body: 'PAPA sẽ ngừng theo dõi và đánh giá nền mục tiêu này.',
+      confirmLabel: 'Xóa',
+      cancelLabel: 'Hủy',
+      danger: true,
+    })
+    if (!ok) return
     setBusyGoalId(goal.id)
-    setGoalNotice('')
+    setGoalNotice(null)
     try {
       await deleteGoal(goal.id)
+      setGoalNotice({ text: `Đã xóa mục tiêu "${goal.title}".`, tone: 'success' })
       window.dispatchEvent(new Event('papa:goals-refresh'))
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       await refresh()
     } catch (err) {
-      setGoalNotice(err instanceof Error ? err.message : 'Chưa xóa được mục tiêu.')
+      setGoalNotice({
+        text: err instanceof Error ? err.message : 'Chưa xóa được mục tiêu.',
+        tone: 'danger',
+      })
     } finally {
       setBusyGoalId(null)
     }
@@ -276,7 +339,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
   async function handleSaveBudget(e: FormEvent) {
     e.preventDefault()
     setSavingBudget(true)
-    setBudgetNotice('')
+    setBudgetNotice(null)
     try {
       const updated = await updateAiUsageBudget({
         budgetMode: budgetModeInput,
@@ -291,12 +354,21 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
         ),
         chatReservePct: Math.max(0, Math.min(90, Math.round(Number(reservePctInput) || 15))),
       })
+      budgetDirtyRef.current = false
       setUsage(updated)
-      setBudgetNotice('Đã lưu ngân sách sử dụng AI.')
+      setBudgetModeInput(updated.budgetMode)
+      setReqLimitInput(String(updated.dailyBudget))
+      setSpendLimitInput(updated.dailySpendLimitUsd.toFixed(2))
+      setTokenLimitInput(String(updated.dailyTokenLimit))
+      setReservePctInput(String(updated.chatReservePct))
+      setBudgetNotice({ text: 'Đã lưu ngân sách sử dụng AI.', tone: 'success' })
       window.dispatchEvent(new Event('papa:ai-usage-refresh'))
       window.dispatchEvent(new Event('papa:rpd-refresh'))
     } catch (err) {
-      setBudgetNotice(err instanceof Error ? err.message : 'Chưa lưu được ngân sách AI.')
+      setBudgetNotice({
+        text: err instanceof Error ? err.message : 'Chưa lưu được ngân sách AI.',
+        tone: 'danger',
+      })
     } finally {
       setSavingBudget(false)
     }
@@ -330,7 +402,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
           : `${usage.usedToday}/${usage.dailyBudget}`
 
   return (
-    <main className={embedded ? 'ops-page papa-canvas' : 'ops-page ops-fluid papa-canvas'}>
+    <div className={embedded ? 'ops-page papa-canvas' : 'ops-page ops-fluid papa-canvas'}>
       {!embedded && (
         <header className="ops-fluid-header">
           <div>
@@ -433,7 +505,10 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                     <select
                       aria-label="Chế độ giới hạn ngân sách AI"
                       value={budgetModeInput}
-                      onChange={(e) => setBudgetModeInput(e.target.value as AiUsageBudgetMode)}
+                      onChange={(e) => {
+                        budgetDirtyRef.current = true
+                        setBudgetModeInput(e.target.value as AiUsageBudgetMode)
+                      }}
                     >
                       <option value="auto">Tự động theo API</option>
                       <option value="spend_usd">Theo chi phí USD (Paid API)</option>
@@ -450,7 +525,10 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                       max="1000"
                       step="0.01"
                       value={spendLimitInput}
-                      onChange={(e) => setSpendLimitInput(e.target.value)}
+                      onChange={(e) => {
+                        budgetDirtyRef.current = true
+                        setSpendLimitInput(e.target.value)
+                      }}
                     />
                   </label>
                   <label>
@@ -461,7 +539,10 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                       max="100000"
                       step="10"
                       value={reqLimitInput}
-                      onChange={(e) => setReqLimitInput(e.target.value)}
+                      onChange={(e) => {
+                        budgetDirtyRef.current = true
+                        setReqLimitInput(e.target.value)
+                      }}
                     />
                   </label>
                   <label>
@@ -472,7 +553,10 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                       max="1000000000"
                       step="10000"
                       value={tokenLimitInput}
-                      onChange={(e) => setTokenLimitInput(e.target.value)}
+                      onChange={(e) => {
+                        budgetDirtyRef.current = true
+                        setTokenLimitInput(e.target.value)
+                      }}
                     />
                   </label>
                   <label>
@@ -483,7 +567,10 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                       max="90"
                       step="5"
                       value={reservePctInput}
-                      onChange={(e) => setReservePctInput(e.target.value)}
+                      onChange={(e) => {
+                        budgetDirtyRef.current = true
+                        setReservePctInput(e.target.value)
+                      }}
                     />
                   </label>
                   <div className="papa-row-actions">
@@ -493,8 +580,11 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                   </div>
                 </form>
                 {budgetNotice && (
-                  <p role="status" className="papa-alert papa-alert-success">
-                    {budgetNotice}
+                  <p
+                    role={budgetNotice.tone === 'danger' ? 'alert' : 'status'}
+                    className={`papa-alert ${budgetNotice.tone === 'danger' ? 'papa-alert-danger' : 'papa-alert-success'}`}
+                  >
+                    {budgetNotice.text}
                   </p>
                 )}
               </details>
@@ -539,7 +629,8 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                     <div className="papa-kpi-tile">
                       <span className="papa-kpi-label">Triage / Pre-Router</span>
                       <strong className="papa-kpi-value">
-                        {decisionGate.triageCallsToday} / {decisionGate.routerCallsToday}
+                        {decisionGate.triageCallsToday.toLocaleString('en-US')} /{' '}
+                        {decisionGate.routerCallsToday.toLocaleString('en-US')}
                       </strong>
                     </div>
                     <div className="papa-kpi-tile">
@@ -657,8 +748,11 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
             </form>
 
             {goalNotice && (
-              <p role="status" className="papa-alert papa-alert-success">
-                {goalNotice}
+              <p
+                role={goalNotice.tone === 'danger' ? 'alert' : 'status'}
+                className={`papa-alert ${goalNotice.tone === 'danger' ? 'papa-alert-danger' : 'papa-alert-success'}`}
+              >
+                {goalNotice.text}
               </p>
             )}
 
@@ -678,7 +772,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                         <div className="papa-row-title">
                           <strong>{g.title}</strong>
                           <span className="papa-pill papa-domain-pill" data-domain={g.domain}>
-                            {g.domain}
+                            {DOMAIN_LABEL[g.domain] ?? g.domain}
                           </span>
                           <span
                             className={`papa-pill papa-pill-mono ${
@@ -692,13 +786,19 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                             {g.status === 'paused'
                               ? 'Tạm dừng'
                               : isWaiting && g.nextCheckAt
-                                ? `wait_until ${timestamp.format(new Date(g.nextCheckAt))}`
+                                ? `Chờ đến ${timestamp.format(new Date(g.nextCheckAt))}`
                                 : 'Đang canh'}
                           </span>
                         </div>
                         {g.lastReason && (
                           <span className="papa-row-sub">
-                            <strong>{g.lastDecision ?? 'chưa rõ'}:</strong> {g.lastReason}
+                            <strong>
+                              {g.lastDecision
+                                ? (GOAL_DECISION_LABEL[g.lastDecision] ?? g.lastDecision)
+                                : 'Chưa rõ'}
+                              :
+                            </strong>{' '}
+                            {g.lastReason}
                           </span>
                         )}
                       </div>
@@ -762,7 +862,8 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                     </div>
                     <span>{entry.reason}</span>
                     <small className="papa-pill-mono">
-                      {entry.domain}, {timestamp.format(new Date(entry.createdAt))}
+                      {DOMAIN_LABEL[entry.domain] ?? entry.domain},{' '}
+                      {timestamp.format(new Date(entry.createdAt))}
                     </small>
                   </li>
                 ))}
@@ -814,7 +915,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
             )}
 
             {report && (
-              <p role="status" className="papa-alert papa-alert-danger">
+              <p role="alert" className="papa-alert papa-alert-danger">
                 {report}
               </p>
             )}
@@ -890,6 +991,6 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
           </section>
         </div>
       </div>
-    </main>
+    </div>
   )
 }

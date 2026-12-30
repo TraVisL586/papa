@@ -4,6 +4,7 @@ import type { Pool } from 'pg'
 import type { PgBoss } from 'pg-boss'
 import { z } from 'zod'
 import { GenerativeWidgetSchema, type GenerativeWidget } from '../../../../shared/generative-ui.ts'
+import { redactSecrets } from '../../byok/crypto.ts'
 import { computeExpenseSummary, logExpenseEntry } from '../../expenses/service.ts'
 import { executeMcpTool } from '../../mcp-hub/client.ts'
 import { rankMcpTools } from '../../mcp-hub/discovery.ts'
@@ -22,7 +23,7 @@ import { listUpcomingDeadlines } from '../../study/service.ts'
 import { runWatcherById } from '../../proactive/watchers.ts'
 
 const MEMORY_SECRET_PATTERN =
-  /(?:(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AIza[0-9A-Za-z_-]{10,})|\b(?:bearer\s+\S{8,}|(?:otp|m[ãa]\s*x[áa]c\s*(?:minh|nh[ậa]n)|password|m[ậa]t\s*kh[ẩa]u|cccd|cmnd|private\s*key|s[ốo]\s*t[àa]i\s*kho[ảa]n|stk)\b))/i
+  /(?:(?<![A-Za-z0-9])(?:sk-(?:proj-|or-v1-|ant-)?[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{10,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AQ\.[A-Za-z0-9._-]{10,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AIza[0-9A-Za-z_-]{10,}|\d{8,}:[A-Za-z0-9_-]{30,})|\b(?:bearer\s+\S{8,}|(?:api_?key|token|secret|passcode|otp|m[ãa]\s*x[áa]c\s*(?:minh|nh[ậa]n)|password|m[ậa]t\s*kh[ẩa]u|cccd|cmnd|private\s*key|s[ốo]\s*t[àa]i\s*kho[ảa]n|stk)\b))/i
 
 export type CoreToolsContext = {
   pool: Pool | null
@@ -43,7 +44,10 @@ function summarizeArgsPreview(
     .slice(0, 8)
     .map(([label, val]) => ({
       label: label.slice(0, 80),
-      value: (typeof val === 'string' ? val : JSON.stringify(val ?? null)).slice(0, 240),
+      value: redactSecrets(typeof val === 'string' ? val : JSON.stringify(val ?? null), []).slice(
+        0,
+        240,
+      ),
     }))
 }
 
@@ -121,19 +125,48 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
       }),
       execute: async ({ caseId, title, startAt, endAt, location, reason }) => {
         if (!pool) return { ok: false, error: 'Database unavailable' }
+        const startMs = Date.parse(startAt)
+        const endMs = Date.parse(endAt)
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+          return {
+            ok: false,
+            code: 'invalid-time-range',
+            error: 'Thời gian kết thúc (endAt) phải lớn hơn thời gian bắt đầu (startAt).',
+          }
+        }
+        let expectedVersion: number | null = null
+        if (caseId && /^[0-9a-f-]{36}$/i.test(ownerId)) {
+          const {
+            rows: [existingCase],
+          } = await pool.query<{ version: number }>(
+            'SELECT version FROM appointment_cases WHERE id = $1::uuid AND recipient = $2::uuid',
+            [caseId, ownerId],
+          )
+          if (!existingCase) {
+            return {
+              ok: false,
+              code: 'calendar-event-not-found',
+              error: 'Không tìm thấy cuộc hẹn cần cập nhật.',
+            }
+          }
+          expectedVersion = existingCase.version
+        }
+        const safeReason = redactSecrets(reason, [])
         const action = await createPreparedAction(pool, {
           ownerId,
           actionClass: 'calendar_external_write',
           tier: 'L3',
           riskLevel: 'high',
-          title: `Ghi lịch Google Calendar: ${title}`,
-          summary: reason,
-          whyNow: 'Ghi/sửa lịch ngoài hệ thống luôn khóa cứng ở L3 và chờ bạn xác nhận.',
-          sourceLabel: 'Thật',
+          title: `Ghi lịch cục bộ (PAPA): ${title}`,
+          summary: safeReason,
+          whyNow:
+            'Đề xuất ghi/sửa lịch trên Lịch PAPA cục bộ (chưa ghi trực tiếp Google Calendar API) và luôn khóa cứng L3.',
+          sourceLabel: 'Lịch PAPA',
           targetRoute: '/ca-nhan',
           forwardPayload: {
             domain: 'personal',
             ...(caseId ? { caseId } : {}),
+            ...(expectedVersion !== null ? { expectedVersion } : {}),
             eventTitle: title,
             proposedStartAt: startAt,
             proposedEndAt: endAt,
@@ -145,15 +178,16 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
           type: 'generic.action_confirm',
           domain: 'personal',
           source: 'live',
-          sourceDetail: 'Khóa an toàn L3',
+          sourceDetail: 'Lịch PAPA · Khóa an toàn L3',
           version: 1,
-          title: `Xác nhận ghi lịch: ${title}`,
+          title: `Xác nhận ghi lịch cục bộ: ${title}`,
           data: {
             actionId: action.id,
-            serviceName: 'Google Calendar',
+            serviceName: 'Lịch PAPA',
             toolName: 'calendar_external_write',
             tier: 'L3',
-            riskReason: 'Thay đổi lịch ngoài hệ thống có thể ảnh hưởng người tham dự.',
+            riskReason:
+              'Thao tác cập nhật lịch luôn khóa cứng L3. Hiện chỉ ghi vào Lịch PAPA cục bộ (không đẩy trực tiếp sang Google Calendar).',
             previewFields: [
               { label: 'Tiêu đề', value: title },
               {
@@ -586,13 +620,19 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
           const actionClass = isL3
             ? `mcp_l3:${meta.serverSlug}:${meta.toolName}`.slice(0, 118)
             : 'mcp_l1_action'
+          const previewFields = summarizeArgsPreview(args)
+          const redactedArgumentsJson = redactSecrets(JSON.stringify(args, null, 2), []).slice(
+            0,
+            3800,
+          )
+          const safeReason = redactSecrets(reason, [])
           const action = await createPreparedAction(pool, {
             ownerId,
             actionClass,
             tier: isL3 ? 'L3' : 'L1',
             riskLevel: isL3 ? 'high' : 'medium',
             title: `${meta.serverName}: ${meta.toolName}`,
-            summary: reason,
+            summary: safeReason,
             whyNow: isL3
               ? 'Công cụ MCP tác động bên ngoài / rủi ro cao — khóa cứng L3.'
               : 'Công cụ MCP thay đổi trạng thái — chờ bạn duyệt (L1).',
@@ -604,6 +644,8 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
               serverName: meta.serverName,
               toolName,
               arguments: args,
+              argumentsPreview: previewFields,
+              argumentsJson: redactedArgumentsJson,
             },
           })
           emitWidget({
@@ -622,8 +664,8 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
               riskReason: isL3
                 ? 'Hành động này được khóa cứng mức L3 và chỉ chạy khi bạn xác nhận trực tiếp.'
                 : 'Hành động này thay đổi dữ liệu và cần bạn duyệt trước khi chạy.',
-              previewFields: summarizeArgsPreview(args),
-              argumentsJson: JSON.stringify(args, null, 2).slice(0, 3800),
+              previewFields,
+              argumentsJson: redactedArgumentsJson,
             },
             hitlActions: [],
           })

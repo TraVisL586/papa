@@ -249,7 +249,7 @@ export function AccountSettings({
   }
 
   return (
-    <main className="narrow calendar-page">
+    <div className="page-main narrow calendar-page">
       <a className="case-back" href="/">
         ← Về Trợ lý
       </a>
@@ -467,7 +467,7 @@ export function AccountSettings({
           </div>
         )}
       </section>
-    </main>
+    </div>
   )
 }
 

@@ -1,5 +1,16 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { post } from '../../shared/http'
+
+const vnDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+function defaultBillDateVn(offsetDays = 5): string {
+  return vnDateFormatter.format(new Date(Date.now() + offsetDays * 86_400_000))
+}
 
 type ExpenseSummary = {
   monthKey: string
@@ -37,6 +48,7 @@ type RecurringBill = {
 const fmtVnd = (n: number) => `${Math.round(n).toLocaleString('vi-VN')}đ`
 
 export function ExpensesCanvas({ standalone = false }: { standalone?: boolean }) {
+  const budgetDirtyRef = useRef(false)
   const [summary, setSummary] = useState<ExpenseSummary | null>(null)
   const [entries, setEntries] = useState<ExpenseEntry[]>([])
   const [bills, setBills] = useState<RecurringBill[]>([])
@@ -47,14 +59,12 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
   const [budgetInput, setBudgetInput] = useState('')
   const [billLabel, setBillLabel] = useState('')
   const [billAmount, setBillAmount] = useState('')
-  const [billDate, setBillDate] = useState(() => {
-    const d = new Date()
-    d.setDate(d.getDate() + 5)
-    return d.toISOString().slice(0, 10)
-  })
+  const [billDate, setBillDate] = useState(() => defaultBillDateVn(5))
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [billMessage, setBillMessage] = useState('')
+  const [billError, setBillError] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -66,7 +76,9 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
       if (sRes.ok) {
         const s = (await sRes.json()) as ExpenseSummary
         setSummary(s)
-        if (s.budgetLimitVnd) setBudgetInput(String(s.budgetLimitVnd))
+        if (s.budgetLimitVnd && !budgetDirtyRef.current) {
+          setBudgetInput(String(s.budgetLimitVnd))
+        }
       }
       if (eRes.ok) setEntries(((await eRes.json()) as { entries: ExpenseEntry[] }).entries ?? [])
       if (bRes.ok) setBills(((await bRes.json()) as { bills: RecurringBill[] }).bills ?? [])
@@ -118,9 +130,14 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
   async function saveBudget(event: FormEvent) {
     event.preventDefault()
     const limitVnd = Number(budgetInput)
-    if (!Number.isInteger(limitVnd) || limitVnd <= 0) return
+    if (!Number.isInteger(limitVnd) || limitVnd <= 0) {
+      setMessage('')
+      setError('Nhập hạn mức chi tháng nguyên dương (VND).')
+      return
+    }
     setBusy(true)
     setError('')
+    setMessage('')
     try {
       const res = await fetch('/api/expenses/budgets', {
         method: 'PUT',
@@ -128,6 +145,7 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
         body: JSON.stringify({ category: '__total__', limitVnd }),
       })
       if (!res.ok) throw new Error('Chưa lưu được hạn mức.')
+      budgetDirtyRef.current = false
       setMessage('Đã cập nhật hạn mức tháng.')
       await load()
     } catch (err) {
@@ -140,9 +158,14 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
   async function addBill(event: FormEvent) {
     event.preventDefault()
     const amountVnd = Number(billAmount)
-    if (!Number.isInteger(amountVnd) || amountVnd <= 0) return
+    if (!Number.isInteger(amountVnd) || amountVnd <= 0) {
+      setBillMessage('')
+      setBillError('Nhập số tiền hóa đơn nguyên dương (VND).')
+      return
+    }
     setBusy(true)
-    setError('')
+    setBillError('')
+    setBillMessage('')
     try {
       const res = await fetch(
         '/api/expenses/bills',
@@ -157,10 +180,10 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
       if (!res.ok) throw new Error('Chưa tạo được hóa đơn định kỳ.')
       setBillLabel('')
       setBillAmount('')
-      setMessage('Đã thêm hóa đơn định kỳ.')
+      setBillMessage('Đã thêm hóa đơn định kỳ.')
       await load()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Chưa tạo được hóa đơn.')
+      setBillError(err instanceof Error ? err.message : 'Chưa tạo được hóa đơn.')
     } finally {
       setBusy(false)
     }
@@ -168,7 +191,8 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
 
   async function markBillPaid(bill: RecurringBill) {
     setBusy(true)
-    setError('')
+    setBillError('')
+    setBillMessage('')
     try {
       const res = await fetch(
         `/api/expenses/bills/${bill.id}/mark-paid`,
@@ -178,10 +202,10 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
         const data = await res.json().catch(() => ({}))
         throw new Error(data.error || 'Xung đột phiên bản hóa đơn.')
       }
-      setMessage(`Đã đánh dấu thanh toán "${bill.label}" và chuyển kỳ sau.`)
+      setBillMessage(`Đã đánh dấu thanh toán "${bill.label}" và chuyển kỳ sau.`)
       await load()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Lỗi thanh toán hóa đơn.')
+      setBillError(err instanceof Error ? err.message : 'Lỗi thanh toán hóa đơn.')
     } finally {
       setBusy(false)
     }
@@ -265,7 +289,10 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
             aria-label="Hạn mức chi tháng (VND)"
             placeholder="Hạn mức chi tháng (VND)"
             value={budgetInput}
-            onChange={(e) => setBudgetInput(e.target.value)}
+            onChange={(e) => {
+              budgetDirtyRef.current = true
+              setBudgetInput(e.target.value)
+            }}
           />
           <button type="submit" className="secondary" disabled={busy}>
             Lưu hạn mức
@@ -360,6 +387,16 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
             Thêm
           </button>
         </form>
+        {billError && (
+          <p role="alert" className="papa-alert papa-alert-danger">
+            {billError}
+          </p>
+        )}
+        {billMessage && (
+          <p role="status" className="papa-alert papa-alert-success">
+            {billMessage}
+          </p>
+        )}
         {bills.length === 0 ? (
           <p className="papa-empty">Chưa có hóa đơn định kỳ nào.</p>
         ) : (
@@ -419,5 +456,9 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
     </div>
   )
 
-  return standalone ? <main className="narrow papa-canvas-standalone">{content}</main> : content
+  return standalone ? (
+    <div className="page-main narrow papa-canvas-standalone">{content}</div>
+  ) : (
+    content
+  )
 }

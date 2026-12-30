@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { post } from '../../shared/http'
+import { useConfirmDialog } from '../../shared/proactive/ConfirmDialog'
 
 type StudyFeed = {
   id: string
@@ -32,6 +33,7 @@ function deadlineUrgency(dueAt: string): { label: string; cls: string } {
 }
 
 export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
+  const confirm = useConfirmDialog()
   const [feeds, setFeeds] = useState<StudyFeed[]>([])
   const [deadlines, setDeadlines] = useState<StudyDeadline[]>([])
   const [label, setLabel] = useState('Courses UIT')
@@ -108,11 +110,30 @@ export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
     }
   }
 
-  async function deleteFeed(id: string) {
+  async function deleteFeed(feed: StudyFeed) {
+    const ok = await confirm({
+      title: `Xóa lịch học "${feed.label}"?`,
+      body: 'Các deadline đồng bộ từ nguồn .ics này sẽ ngừng được theo dõi.',
+      confirmLabel: 'Xóa',
+      cancelLabel: 'Hủy',
+      danger: true,
+    })
+    if (!ok) return
     setBusy(true)
+    setError('')
+    setNotice('')
     try {
-      await fetch(`/api/study/feeds/${id}`, { method: 'DELETE' })
+      const res = await fetch(`/api/study/feeds/${encodeURIComponent(feed.id)}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || 'Chưa xóa được lịch học.')
+      }
+      setNotice(`Đã xóa nguồn lịch "${feed.label}".`)
       await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chưa xóa được lịch học.')
     } finally {
       setBusy(false)
     }
@@ -120,13 +141,20 @@ export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
 
   async function markDeadline(id: string, status: 'completed' | 'dismissed') {
     setBusy(true)
+    setError('')
     try {
-      await fetch(`/api/study/deadlines/${id}`, {
+      const res = await fetch(`/api/study/deadlines/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || 'Chưa cập nhật được trạng thái deadline.')
+      }
       await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chưa cập nhật được trạng thái deadline.')
     } finally {
       setBusy(false)
     }
@@ -325,7 +353,7 @@ export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
                     type="button"
                     className="secondary"
                     disabled={busy}
-                    onClick={() => void deleteFeed(f.id)}
+                    onClick={() => void deleteFeed(f)}
                   >
                     Xóa
                   </button>
@@ -338,5 +366,9 @@ export function StudyCanvas({ standalone = false }: { standalone?: boolean }) {
     </div>
   )
 
-  return standalone ? <main className="narrow papa-canvas-standalone">{content}</main> : content
+  return standalone ? (
+    <div className="page-main narrow papa-canvas-standalone">{content}</div>
+  ) : (
+    content
+  )
 }

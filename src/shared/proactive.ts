@@ -38,6 +38,7 @@ export type SignalSeverity = z.infer<typeof SignalSeveritySchema>
 
 export const ACTION_STATUSES = [
   'prepared',
+  'executing',
   'applied',
   'undone',
   'dismissed',

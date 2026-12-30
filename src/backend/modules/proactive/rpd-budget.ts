@@ -291,6 +291,7 @@ export async function recordLlmUsageTokens(
     completionTokens?: number
     estimatedCostUsd?: number
     now?: Date
+    env?: NodeJS.ProcessEnv
   },
 ): Promise<void> {
   const inTok =
@@ -310,7 +311,7 @@ export async function recordLlmUsageTokens(
   const costUsd =
     typeof input.estimatedCostUsd === 'number' && Number.isFinite(input.estimatedCostUsd)
       ? Math.max(0, Number(input.estimatedCostUsd.toFixed(6)))
-      : estimateModelUsageCost(input.provider, input.modelId, inTok, outTok).costUsd
+      : estimateModelUsageCost(input.provider, input.modelId, inTok, outTok, input.env).costUsd
 
   await db.query(
     `INSERT INTO llm_rpd_usage

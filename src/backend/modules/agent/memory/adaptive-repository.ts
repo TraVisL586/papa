@@ -94,6 +94,31 @@ export function createAdaptiveRepository(pool: Pool | null, requireAccount = fal
     return current ?? null
   }
 
+  async function listPrivateSkills(
+    owner: string,
+    db: Pool | PoolClient | null = pool,
+  ): Promise<Array<{ domain: string; version: number; instructions: string }>> {
+    if (!db || !(await isMemoryEnabled(owner, db))) return []
+    try {
+      const { rows } = await db.query<{
+        domain: string
+        version: number
+        instructions: string
+      }>(
+        `SELECT DISTINCT ON (domain) domain, version, instructions
+         FROM agent_private_skills
+         WHERE owner_id = $1
+         ORDER BY domain, version DESC`,
+        [owner],
+      )
+      return rows
+    } catch (error) {
+      const pgError = error as { code?: string }
+      if (pgError?.code === '42P01') return []
+      throw error
+    }
+  }
+
   async function withOwnerLock(
     owner: string,
     action: (client: PoolClient) => Promise<{ saved: boolean }>,
@@ -255,16 +280,30 @@ export function createAdaptiveRepository(pool: Pool | null, requireAccount = fal
          ORDER BY field, version DESC`,
           [ownerId],
         )
-        .catch(() => empty),
+        .catch((error: unknown) => {
+          const pgError = error as { code?: string }
+          if (pgError?.code === '42P01') return empty
+          throw error
+        }),
       pool
-        .query<{ field: string; version: number; value: string }>(
-          `SELECT DISTINCT ON (field) field, version, value
-         FROM agent_adaptive_preferences
-         WHERE owner_id = $1
-         ORDER BY field, version DESC`,
+        .query<{ field: string; version: number; value: string; updated_at: Date | null }>(
+          `SELECT DISTINCT ON (p.field)
+             p.field,
+             p.version,
+             p.value,
+             (SELECT max(e.recorded_at)
+              FROM agent_adaptive_evidence e
+              WHERE e.owner_id = p.owner_id AND e.id = ANY(p.evidence_ids)) AS updated_at
+           FROM agent_adaptive_preferences p
+           WHERE p.owner_id = $1
+           ORDER BY p.field, p.version DESC`,
           [ownerId],
         )
-        .catch(() => empty),
+        .catch((error: unknown) => {
+          const pgError = error as { code?: string }
+          if (pgError?.code === '42P01') return empty
+          throw error
+        }),
     ])
 
     const seenFields = new Set<string>()
@@ -299,7 +338,12 @@ export function createAdaptiveRepository(pool: Pool | null, requireAccount = fal
         version: row.version,
         evidenceQuote: 'Học từ 2 lần xác nhận chi nhánh trong giỏ hàng',
         source: 'adaptive_choice',
-        updatedAt: new Date().toISOString(),
+        updatedAt:
+          row.updated_at instanceof Date
+            ? row.updated_at.toISOString()
+            : typeof row.updated_at === 'string'
+              ? row.updated_at
+              : '1970-01-01T00:00:00.000Z',
       })
     }
     return items
@@ -524,5 +568,7 @@ export function createAdaptiveRepository(pool: Pool | null, requireAccount = fal
     writeTaskMemory,
     listLearnedPreferences,
     deleteLearnedPreference,
+    readSkill,
+    listPrivateSkills,
   }
 }

@@ -62,11 +62,13 @@ export default function DemoMissionDrawer({
   const [open, setOpen] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<DemoScenarioId | null>(null)
+  const [modalError, setModalError] = useState('')
 
   useEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
     if (open) {
+      setModalError('')
       if (!dialog.open) {
         dialog.showModal()
         closeBtnRef.current?.focus()
@@ -79,6 +81,7 @@ export default function DemoMissionDrawer({
 
   async function runMission(mission: DemoMission) {
     setBusyId(mission.id)
+    setModalError('')
     try {
       await runDemoScenario(mission.id)
       setActiveId(mission.id)
@@ -91,6 +94,8 @@ export default function DemoMissionDrawer({
       window.dispatchEvent(new Event('papa:expenses-refresh'))
       window.dispatchEvent(new Event('papa:calendar-refresh'))
       window.dispatchEvent(new Event('papa:outbound-refresh'))
+      window.dispatchEvent(new Event('papa:ai-usage-refresh'))
+      window.dispatchEvent(new Event('papa:demo-reset'))
       navigate(mission.route)
       onSelectCanvas?.(mission.canvas)
       window.setTimeout(
@@ -106,9 +111,11 @@ export default function DemoMissionDrawer({
         durationMs: 3800,
       })
     } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Vui lòng thử lại.'
+      setModalError(`Không thể chạy kịch bản Demo: ${msg}`)
       pushToast({
         title: 'Không thể chạy kịch bản Demo',
-        detail: (error as Error).message,
+        detail: msg,
         tone: 'danger',
         durationMs: 4500,
       })
@@ -126,6 +133,7 @@ export default function DemoMissionDrawer({
       body: 'Xóa mục tiêu, tín hiệu, hộp thư, hội thoại và kịch bản mẫu trong tài khoản sandbox demo@papa.local.',
       confirmLabel: 'Đặt lại Demo',
       cancelLabel: 'Hủy',
+      danger: true,
     })
     if (!ok) return
     setBusyId('reset')
@@ -140,6 +148,8 @@ export default function DemoMissionDrawer({
       window.dispatchEvent(new Event('papa:expenses-refresh'))
       window.dispatchEvent(new Event('papa:calendar-refresh'))
       window.dispatchEvent(new Event('papa:outbound-refresh'))
+      window.dispatchEvent(new Event('papa:ai-usage-refresh'))
+      window.dispatchEvent(new Event('papa:demo-reset'))
       pushToast({
         title: 'Đã đặt lại môi trường Demo',
         tone: 'emerald',
@@ -202,6 +212,11 @@ export default function DemoMissionDrawer({
           </div>
 
           <div className="demo-mission-list">
+            {modalError && (
+              <p role="alert" className="papa-alert papa-alert-danger demo-modal-error">
+                {modalError}
+              </p>
+            )}
             {MISSIONS.map((mission) => (
               <div
                 key={mission.id}
