@@ -263,9 +263,9 @@ export function LoginPage({
           <div className="demo-login-banner" data-demo-login="true">
             <strong>Dùng thử Interactive Demo · Try Live Demo</strong>
             <p>
-              Khám phá 4 kịch bản chủ động (Ripple Engine, Duet Shopping &amp; Undo, Quiet Hours
-              &amp; L3 Safety, Earned Autonomy) trên tài khoản sandbox cô lập{' '}
-              <code>demo@papa.local</code>.
+              Khám phá 4 kịch bản chủ động (Mục tiêu thường trực &amp; lịch .ics, Cảnh báo ngân sách
+              88% &amp; hóa đơn, Giờ yên lặng &amp; khóa cứng L3, Watcher tùy chỉnh &amp; thăng hạng
+              L1→L2) trên tài khoản sandbox cô lập <code>demo@papa.local</code>.
             </p>
             <button type="button" disabled={anyBusy} onClick={() => void enterDemo()}>
               {demoBusy ? 'Đang mở Sandbox Demo…' : 'Vào Interactive Demo'}

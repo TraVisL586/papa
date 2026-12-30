@@ -13,6 +13,7 @@ import type { Account } from '../features/auth/account'
 import { setAccountPassword, signOut, startGoogleAuth } from '../features/auth/account'
 import { fetchAiUsageBudget, fetchChatConversations, fetchGoals } from '../shared/proactive/api'
 import { useConfirmDialog } from '../shared/proactive/ConfirmDialog'
+import { useUndoToast } from '../shared/proactive/UndoToast'
 import type {
   AiUsageBudgetStatus,
   ChatConversationSummary,
@@ -122,7 +123,11 @@ export function AppShell({
 }) {
   const googleNoteId = useId()
   const confirm = useConfirmDialog()
+  const { pushToast } = useUndoToast()
   const shell = useRef<HTMLDivElement>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
+  const drawerTriggerRef = useRef<HTMLElement | null>(null)
+  const prevMobileDrawerRef = useRef(false)
   const accountMenu = useRef<HTMLDetailsElement>(null)
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
@@ -159,11 +164,11 @@ export function AppShell({
 
   useEffect(() => {
     void loadSidebarData()
-    let rafTimer: number | null = null
+    let refreshTimer: number | null = null
     const onRefresh = () => {
-      if (rafTimer !== null) return
-      rafTimer = window.setTimeout(() => {
-        rafTimer = null
+      if (refreshTimer !== null) return
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null
         void loadSidebarData()
       }, 0)
     }
@@ -173,7 +178,7 @@ export function AppShell({
     window.addEventListener('papa:rpd-refresh', onRefresh)
     window.addEventListener('papa:briefing-refresh', onRefresh)
     return () => {
-      if (rafTimer !== null) window.clearTimeout(rafTimer)
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer)
       window.removeEventListener('papa:goals-refresh', onRefresh)
       window.removeEventListener('papa:conversations-refresh', onRefresh)
       window.removeEventListener('papa:ai-usage-refresh', onRefresh)
@@ -185,6 +190,21 @@ export function AppShell({
   useEffect(() => {
     setMobileDrawerOpen(false)
   }, [path, activeConversationId])
+
+  useEffect(() => {
+    const wasOpen = prevMobileDrawerRef.current
+    prevMobileDrawerRef.current = mobileDrawerOpen
+    if (mobileDrawerOpen && !wasOpen) {
+      window.setTimeout(() => {
+        const firstFocusable = sidebarRef.current?.querySelector<HTMLElement>(
+          'a[href], button:not([disabled]), summary',
+        )
+        firstFocusable?.focus()
+      }, 0)
+    } else if (!mobileDrawerOpen && wasOpen) {
+      window.setTimeout(() => drawerTriggerRef.current?.focus(), 0)
+    }
+  }, [mobileDrawerOpen])
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -295,13 +315,35 @@ export function AppShell({
       danger: true,
     })
     if (!ok) return
-    const res = await fetch(`/api/chat/conversations/${encodeURIComponent(conv.conversationId)}`, {
-      method: 'DELETE',
-    })
-    if (!res.ok) return
-    window.dispatchEvent(new Event('papa:conversations-refresh'))
-    if (inHome && conv.conversationId === activeConversationId) {
-      navigate(newHomeChatHref())
+    try {
+      const res = await fetch(
+        `/api/chat/conversations/${encodeURIComponent(conv.conversationId)}`,
+        {
+          method: 'DELETE',
+        },
+      )
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        pushToast({
+          title: 'Không thể xóa cuộc trò chuyện',
+          detail: data.error || `Yêu cầu thất bại (HTTP ${res.status}).`,
+          tone: 'danger',
+          durationMs: 4200,
+        })
+        return
+      }
+      window.dispatchEvent(new Event('papa:conversations-refresh'))
+      if (inHome && conv.conversationId === activeConversationId) {
+        navigate('/')
+        window.dispatchEvent(new Event('papa:chat-reload'))
+      }
+    } catch (error) {
+      pushToast({
+        title: 'Không thể xóa cuộc trò chuyện',
+        detail: error instanceof Error ? error.message : 'Vui lòng thử lại.',
+        tone: 'danger',
+        durationMs: 4200,
+      })
     }
   }
 
@@ -322,6 +364,9 @@ export function AppShell({
 
   function toggleSidebar() {
     if (window.innerWidth < 1024) {
+      if (!mobileDrawerOpen && document.activeElement instanceof HTMLElement) {
+        drawerTriggerRef.current = document.activeElement
+      }
       setMobileDrawerOpen((prev) => !prev)
     } else {
       setSidebarOpen((prev) => !prev)
@@ -370,7 +415,13 @@ export function AppShell({
         />
       )}
 
-      <aside className="harness-sidebar" aria-label="Điều hướng PAPA">
+      <aside
+        ref={sidebarRef}
+        className="harness-sidebar"
+        role={mobileDrawerOpen ? 'dialog' : undefined}
+        aria-modal={mobileDrawerOpen ? 'true' : undefined}
+        aria-label={mobileDrawerOpen ? 'Menu điều hướng' : 'Điều hướng PAPA'}
+      >
         <div className="harness-sidebar-top">
           <AppLink
             className="harness-brand"
@@ -776,7 +827,7 @@ export function AppShell({
         </div>
       </aside>
 
-      <div className="harness-main">
+      <main className="harness-main">
         <header className="harness-topbar">
           <div className="harness-topbar-left">
             <button
@@ -820,7 +871,7 @@ export function AppShell({
         <div className="harness-content" data-chat={chat ? 'true' : 'false'}>
           {children}
         </div>
-      </div>
+      </main>
     </div>
   )
 }

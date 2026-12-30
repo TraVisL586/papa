@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { post } from '../../shared/http'
+import { useConfirmDialog } from '../../shared/proactive/ConfirmDialog'
 
 type WatcherItem = {
   id: string
@@ -20,12 +21,13 @@ const SOURCE_NAMES: Record<WatcherItem['sourceKind'], string> = {
 }
 
 export function WatchersPanel() {
+  const confirm = useConfirmDialog()
   const [watchers, setWatchers] = useState<WatcherItem[]>([])
   const [name, setName] = useState('')
   const [sourceKind, setSourceKind] = useState<'study_ics' | 'expenses' | 'calendar'>('study_ics')
   const [intervalMinutes, setIntervalMinutes] = useState('60')
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState<{ text: string; tone: 'success' | 'danger' } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -44,7 +46,7 @@ export function WatchersPanel() {
     e.preventDefault()
     if (!name.trim()) return
     setBusy(true)
-    setMessage('')
+    setMessage(null)
     try {
       const res = await fetch(
         '/api/watchers',
@@ -61,10 +63,13 @@ export function WatchersPanel() {
         throw new Error(d.error || 'Chưa tạo được watcher.')
       }
       setName('')
-      setMessage('Đã tạo Proactive Watcher mới.')
+      setMessage({ text: 'Đã tạo Proactive Watcher mới.', tone: 'success' })
       await load()
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Lỗi tạo watcher.')
+      setMessage({
+        text: err instanceof Error ? err.message : 'Lỗi tạo watcher.',
+        tone: 'danger',
+      })
     } finally {
       setBusy(false)
     }
@@ -72,14 +77,20 @@ export function WatchersPanel() {
 
   async function runNow(id: string) {
     setBusy(true)
-    setMessage('')
+    setMessage(null)
     try {
-      const res = await fetch(`/api/watchers/${id}/run`, post({}))
+      const res = await fetch(`/api/watchers/${encodeURIComponent(id)}/run`, post({}))
       const data = await res.json().catch(() => ({}))
-      if (res.ok) {
-        setMessage(data.summary || 'Đã chạy watcher.')
-        await load()
+      if (!res.ok) {
+        throw new Error(data.error || `Chưa chạy được watcher (HTTP ${res.status}).`)
       }
+      setMessage({ text: data.summary || 'Đã chạy watcher.', tone: 'success' })
+      await load()
+    } catch (err) {
+      setMessage({
+        text: err instanceof Error ? err.message : 'Chưa chạy được watcher.',
+        tone: 'danger',
+      })
     } finally {
       setBusy(false)
     }
@@ -87,23 +98,52 @@ export function WatchersPanel() {
 
   async function toggle(w: WatcherItem) {
     setBusy(true)
+    setMessage(null)
     try {
-      await fetch(`/api/watchers/${w.id}`, {
+      const res = await fetch(`/api/watchers/${encodeURIComponent(w.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !w.enabled }),
       })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || 'Chưa cập nhật được trạng thái watcher.')
+      }
       await load()
+    } catch (err) {
+      setMessage({
+        text: err instanceof Error ? err.message : 'Chưa cập nhật được trạng thái watcher.',
+        tone: 'danger',
+      })
     } finally {
       setBusy(false)
     }
   }
 
-  async function remove(id: string) {
+  async function remove(w: WatcherItem) {
+    const ok = await confirm({
+      title: `Xóa watcher "${w.name}"?`,
+      body: 'PAPA sẽ ngừng kiểm tra định kỳ theo cấu hình này.',
+      confirmLabel: 'Xóa',
+      cancelLabel: 'Hủy',
+      danger: true,
+    })
+    if (!ok) return
     setBusy(true)
+    setMessage(null)
     try {
-      await fetch(`/api/watchers/${id}`, { method: 'DELETE' })
+      const res = await fetch(`/api/watchers/${encodeURIComponent(w.id)}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || 'Chưa xóa được watcher.')
+      }
+      setMessage({ text: `Đã xóa watcher "${w.name}".`, tone: 'success' })
       await load()
+    } catch (err) {
+      setMessage({
+        text: err instanceof Error ? err.message : 'Chưa xóa được watcher.',
+        tone: 'danger',
+      })
     } finally {
       setBusy(false)
     }
@@ -154,8 +194,11 @@ export function WatchersPanel() {
       </form>
 
       {message && (
-        <p role="status" className="papa-alert papa-alert-success">
-          {message}
+        <p
+          role={message.tone === 'danger' ? 'alert' : 'status'}
+          className={`papa-alert ${message.tone === 'danger' ? 'papa-alert-danger' : 'papa-alert-success'}`}
+        >
+          {message.text}
         </p>
       )}
 
@@ -198,7 +241,7 @@ export function WatchersPanel() {
                   type="button"
                   className="secondary"
                   disabled={busy}
-                  onClick={() => void remove(w.id)}
+                  onClick={() => void remove(w)}
                 >
                   Xóa
                 </button>

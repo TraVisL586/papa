@@ -199,6 +199,12 @@
   background: var(--card);
   color: var(--ink-primary);
   border: 1px solid var(--border-strong);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ambient-check-label {
+  font-size: 0.78rem;
 }
 
 .silent-log-list {
@@ -474,7 +480,6 @@
   box-shadow: none;
 }
 
-.cmd-item:hover:not(:disabled),
 .cmd-item[data-active='true'] {
   background: var(--primary-soft);
   border-color: var(--primary-border);
@@ -506,12 +511,22 @@
 .papa-toast-stack {
   position: fixed;
   right: 16px;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: max(20px, env(safe-area-inset-bottom));
   z-index: 95;
   display: grid;
   gap: 8px;
   width: min(26rem, calc(100vw - 32px));
   pointer-events: none;
+}
+
+@media (max-width: 1023px) {
+  .papa-toast-stack {
+    top: max(54px, env(safe-area-inset-top));
+    bottom: auto;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
 }
 
 .papa-undo-toast {
@@ -1151,6 +1166,33 @@
   color: var(--ink-muted);
 }
 
+.papa-local-account-card {
+  display: grid;
+  gap: 12px;
+}
+
+.papa-local-account-card h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.35rem, 3vw, 1.65rem);
+  font-weight: 500;
+}
+
+.papa-local-account-card .secondary-link {
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--ink-primary);
+  text-decoration: none;
+}
+
+.papa-local-account-card .secondary-link:hover {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  text-decoration: none;
+}
+
 .papa-sse-pill {
   display: inline-flex;
   align-items: center;
@@ -1384,9 +1426,17 @@
 
 .papa-form-inline {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(120px, 1fr) minmax(96px, 0.75fr) auto;
   gap: 8px;
   align-items: end;
+}
+
+.papa-form-inline > input[type='text'] {
+  grid-column: 1 / -1;
+}
+
+.papa-form-inline select {
+  white-space: nowrap;
 }
 
 .papa-input-row {
@@ -1679,6 +1729,7 @@
 .papa-kpi-tile {
   display: grid;
   gap: 4px;
+  min-width: 0;
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-inner);
@@ -1697,6 +1748,8 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .papa-kpi-value[data-tone='primary'] {
@@ -1842,6 +1895,11 @@
   overflow-x: auto;
   padding-bottom: 2px;
   scrollbar-width: thin;
+}
+
+.goal-pill-item {
+  flex-shrink: 0;
+  display: flex;
 }
 
 .goal-pill {
@@ -2052,6 +2110,7 @@ a.briefing-citation-chip:hover {
 
 .briefing-receipt-trace {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.7rem;
   color: var(--primary);
   text-decoration: none;
@@ -2170,28 +2229,6 @@ a.briefing-citation-chip:hover {
 .chat-turn {
   display: grid;
   gap: 8px;
-}
-
-.chat-bubble-user {
-  justify-self: end;
-  max-width: 86%;
-  padding: 9px 14px;
-  border-radius: 16px 16px 4px 16px;
-  background: var(--primary);
-  color: var(--on-primary);
-  font-size: 0.9rem;
-  line-height: 1.48;
-  overflow-wrap: anywhere;
-}
-
-.chat-bubble-assistant {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 4px 16px 16px 16px;
-  background: var(--surface);
-  display: grid;
-  gap: 10px;
-  min-width: 0;
 }
 
 .chat-md {
@@ -2762,7 +2799,8 @@ a.briefing-citation-chip:hover {
   overscroll-behavior: contain;
   scroll-padding-block: 6px;
   padding: 6px;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
 }
 
@@ -2770,9 +2808,11 @@ a.briefing-citation-chip:hover {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: none;
   width: 100%;
+  height: auto;
   min-height: 44px;
-  padding: 7px 10px;
+  padding: 9px 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
@@ -2788,7 +2828,6 @@ a.briefing-citation-chip:hover {
   font-size: 0.74rem;
 }
 
-.slash-item:hover:not(:disabled),
 .slash-item[data-active='true'] {
   background: var(--primary-soft);
   border-color: var(--primary-border);
@@ -2798,8 +2837,8 @@ a.briefing-citation-chip:hover {
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 1px;
-  line-height: 1.28;
+  gap: 2px;
+  line-height: 1.38;
 }
 
 .slash-item-copy strong {
@@ -2832,6 +2871,30 @@ a.briefing-citation-chip:hover {
   .slash-palette-hint,
   .slash-item-cat {
     display: none;
+  }
+  .slash-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 10px 12px;
+    height: auto;
+    line-height: 1.4;
+  }
+  .slash-item-copy {
+    flex: none;
+    width: 100%;
+    line-height: 1.4;
+  }
+  .slash-item-copy strong,
+  .slash-item-copy small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .papa-kpi-tile {
+    padding: 10px 12px;
+  }
+  .papa-kpi-value {
+    font-size: 1rem;
   }
 }
 
@@ -2889,6 +2952,7 @@ a.briefing-citation-chip:hover {
 
 .whisper-chip-meta {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.68rem;
   color: var(--ink-muted);
 }
@@ -3113,6 +3177,12 @@ a.briefing-citation-chip:hover {
   .papa-form-inline {
     grid-template-columns: minmax(0, 1fr);
   }
+  .papa-kpi-grid:not(.papa-kpi-grid-2x2) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .papa-kpi-grid:not(.papa-kpi-grid-2x2) > .papa-kpi-tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
   .papa-card {
     padding: 14px;
   }
@@ -3138,6 +3208,10 @@ a.briefing-citation-chip:hover {
   .briefing-digest summary,
   .briefing-digest-item button,
   .briefing-promotion-chip button,
+  .briefing-more summary,
+  .briefing-receipt-trace,
+  .briefing-citation-chip,
+  .whisper-chip,
   .demo-mission-foot button,
   .demo-drawer-footer button,
   .demo-fab,

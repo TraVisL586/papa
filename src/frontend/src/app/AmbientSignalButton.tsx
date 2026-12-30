@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   fetchAutonomyPolicies,
   fetchSilentLog,
@@ -55,6 +55,10 @@ export function AmbientSignalButton({
   const [silentEntries, setSilentEntries] = useState<SilentLogEntry[]>([])
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const prevOpenRef = useRef(false)
+  const restoreFocusRef = useRef(false)
 
   useEffect(() => {
     if (!open) return
@@ -84,12 +88,40 @@ export function AmbientSignalButton({
   }, [open])
 
   useEffect(() => {
+    const wasOpen = prevOpenRef.current
+    prevOpenRef.current = open
+    if (!open && wasOpen && restoreFocusRef.current) {
+      restoreFocusRef.current = false
+      window.setTimeout(() => triggerRef.current?.focus(), 0)
+    }
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        document.querySelector('dialog[open]')
+      ) {
+        return
+      }
+      restoreFocusRef.current = true
+      onClose()
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        containerRef.current &&
+        event.target instanceof Node &&
+        !containerRef.current.contains(event.target)
+      ) {
+        restoreFocusRef.current = false
+        onClose()
+      }
     }
     document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
   }, [open, onClose])
 
   const policyMap = new Map(policies.map((p) => [p.actionClass, p]))
@@ -173,8 +205,9 @@ export function AmbientSignalButton({
   }
 
   return (
-    <div className="ambient-menu">
+    <div ref={containerRef} className="ambient-menu">
       <button
+        ref={triggerRef}
         type="button"
         className="ambient-trigger"
         aria-expanded={open}
@@ -201,7 +234,15 @@ export function AmbientSignalButton({
                 {STATE_TEXT[ambientState]}
               </p>
             </div>
-            <button type="button" className="papa-undo-dismiss" aria-label="Đóng" onClick={onClose}>
+            <button
+              type="button"
+              className="papa-undo-dismiss"
+              aria-label="Đóng"
+              onClick={() => {
+                restoreFocusRef.current = true
+                onClose()
+              }}
+            >
               ×
             </button>
           </div>
@@ -232,7 +273,7 @@ export function AmbientSignalButton({
               <div className="autonomy-row">
                 <div className="autonomy-row-head">
                   <strong>Giờ yên lặng &amp; Giới hạn thông báo</strong>
-                  <label className="check-label" style={{ minHeight: 28, fontSize: '0.78rem' }}>
+                  <label className="check-label ambient-check-label">
                     <input
                       type="checkbox"
                       checked={quietHours.enabled}

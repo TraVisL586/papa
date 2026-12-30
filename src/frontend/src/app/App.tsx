@@ -7,7 +7,7 @@ import { useAccount } from '../features/auth/account'
 import { ConfirmDialogProvider } from '../shared/proactive/ConfirmDialog'
 import { fetchCurrentBriefing, fetchDemoStatus } from '../shared/proactive/api'
 import type { DemoScenarioId, ProactiveBriefing, SignalSeverity } from '../shared/proactive/types'
-import { UndoToastProvider } from '../shared/proactive/UndoToast'
+import { UndoToastProvider, useUndoToast } from '../shared/proactive/UndoToast'
 import { useProactiveEvents } from '../shared/proactive/useProactiveEvents'
 import { CaseLayout } from '../shared/ui/CaseLayout'
 import { SourceLabel } from '../shared/ui/SourceLabel'
@@ -105,8 +105,11 @@ function AppContent() {
   const search = new URLSearchParams(searchStr)
 
   const { state: session, error: sessionError, refresh: refreshSession } = useAccount()
+  const { pushToast } = useUndoToast()
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme)
   const [commandOpen, setCommandOpen] = useState(false)
+  const commandOpenRef = useRef(false)
+  commandOpenRef.current = commandOpen
   const [ambientOpen, setAmbientOpen] = useState(false)
   const [activeCanvas, setActiveCanvas] = useState<Exclude<CanvasTab, 'briefing'>>('study')
   const [activeWorkbenchTab, setActiveWorkbenchTab] = useState<CanvasTab | null>(null)
@@ -145,8 +148,15 @@ function AppContent() {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (!commandOpenRef.current && document.querySelector('dialog[open]')) {
+          return
+        }
         event.preventDefault()
-        setCommandOpen((open) => !open)
+        setCommandOpen((open) => {
+          const next = !open
+          if (next) setAmbientOpen(false)
+          return next
+        })
       }
     }
     window.addEventListener('papa:navigate', onNavigate)
@@ -197,42 +207,54 @@ function AppContent() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
   }, [])
 
-  const handleDemoScenario = useCallback((id: DemoScenarioId) => {
-    void import('../shared/proactive/api').then(({ runDemoScenario }) =>
-      runDemoScenario(id).then(() => {
-        window.dispatchEvent(new Event('papa:briefing-refresh'))
-        window.dispatchEvent(new Event('papa:goals-refresh'))
-        window.dispatchEvent(new Event('papa:conversations-refresh'))
-        window.dispatchEvent(new Event('papa:attention-refresh'))
-        window.dispatchEvent(new Event('papa:study-refresh'))
-        window.dispatchEvent(new Event('papa:expenses-refresh'))
-        window.dispatchEvent(new Event('papa:calendar-refresh'))
-        window.dispatchEvent(new Event('papa:outbound-refresh'))
-        window.dispatchEvent(new Event('papa:ai-usage-refresh'))
-        navigate('/')
-        const nextCanvas =
-          id === 'study-calendar-triage'
-            ? 'study'
-            : id === 'expense-budget-guard'
-              ? 'expenses'
-              : id === 'mcp-hitl-safety'
-                ? 'hub'
-                : id === 'adaptive-watcher-memory'
-                  ? 'ops'
-                  : null
-        if (nextCanvas) {
-          setActiveCanvas(nextCanvas)
-          window.setTimeout(
-            () =>
-              window.dispatchEvent(
-                new CustomEvent('papa:select-canvas', { detail: { tab: nextCanvas } }),
-              ),
-            0,
-          )
-        }
-      }),
-    )
-  }, [])
+  const handleDemoScenario = useCallback(
+    (id: DemoScenarioId) => {
+      void import('../shared/proactive/api')
+        .then(({ runDemoScenario }) => runDemoScenario(id))
+        .then(() => {
+          window.dispatchEvent(new Event('papa:briefing-refresh'))
+          window.dispatchEvent(new Event('papa:goals-refresh'))
+          window.dispatchEvent(new Event('papa:conversations-refresh'))
+          window.dispatchEvent(new Event('papa:attention-refresh'))
+          window.dispatchEvent(new Event('papa:study-refresh'))
+          window.dispatchEvent(new Event('papa:expenses-refresh'))
+          window.dispatchEvent(new Event('papa:calendar-refresh'))
+          window.dispatchEvent(new Event('papa:outbound-refresh'))
+          window.dispatchEvent(new Event('papa:ai-usage-refresh'))
+          window.dispatchEvent(new Event('papa:demo-reset'))
+          navigate('/')
+          const nextCanvas =
+            id === 'study-calendar-triage'
+              ? 'study'
+              : id === 'expense-budget-guard'
+                ? 'expenses'
+                : id === 'mcp-hitl-safety'
+                  ? 'hub'
+                  : id === 'adaptive-watcher-memory'
+                    ? 'ops'
+                    : null
+          if (nextCanvas) {
+            setActiveCanvas(nextCanvas)
+            window.setTimeout(
+              () =>
+                window.dispatchEvent(
+                  new CustomEvent('papa:select-canvas', { detail: { tab: nextCanvas } }),
+                ),
+              0,
+            )
+          }
+        })
+        .catch((error: unknown) => {
+          pushToast({
+            title: 'Không thể chạy kịch bản Demo',
+            detail: error instanceof Error ? error.message : 'Vui lòng thử lại.',
+            tone: 'danger',
+            durationMs: 4500,
+          })
+        })
+    },
+    [pushToast],
+  )
 
   useEffect(() => {
     const accountId = session?.account?.id ?? null
@@ -328,7 +350,7 @@ function AppContent() {
     )
   } else if (appointmentId) {
     screen = (
-      <main className="narrow calendar-page">
+      <div className="page-main narrow calendar-page">
         <div className="actions" style={{ justifyContent: 'space-between', marginBottom: '12px' }}>
           <AppLink to="/ca-nhan" className="case-back">
             ← Về Cá nhân
@@ -338,7 +360,7 @@ function AppContent() {
           </AppLink>
         </div>
         <AppointmentDetailPage id={appointmentId} />
-      </main>
+      </div>
     )
   } else if (path === '/hoc-tap') {
     screen = <StudyCanvas standalone />
@@ -356,18 +378,41 @@ function AppContent() {
     screen = <AccountSettings session={session} refresh={refreshSession} />
   } else if (path === '/tai-khoan') {
     screen = (
-      <main className="narrow auth-page">
-        <AppLink to="/dang-nhap">Đăng nhập</AppLink>
-      </main>
+      <div className="page-main narrow auth-page">
+        <section className="panel papa-local-account-card" aria-labelledby="local-account-title">
+          <div className="briefing-card-meta">
+            <span className="papa-pill papa-pill-primary">Chế độ cục bộ / Sandbox Demo</span>
+          </div>
+          <h1 id="local-account-title">Chế độ cục bộ / Sandbox Demo</h1>
+          <p className="papa-card-desc">
+            Phiên hiện tại đang chạy không yêu cầu đăng nhập tài khoản. Bạn có thể quay về Trợ lý,
+            cấu hình nhà cung cấp AI &amp; MCP, hoặc đăng nhập để quản lý phiên và đồng bộ dữ liệu
+            riêng.
+          </p>
+          <div className="papa-row-actions">
+            <AppLink to="/dang-nhap" className="primary-link">
+              Đăng nhập
+            </AppLink>
+            <AppLink to="/ket-noi" className="secondary-link">
+              Kết nối &amp; BYOK
+            </AppLink>
+            <AppLink to="/" className="secondary-link">
+              Về Trợ lý
+            </AppLink>
+          </div>
+        </section>
+      </div>
     )
   } else if (path.startsWith('/viec/')) {
     screen = <Case id={path.slice('/viec/'.length)} />
   } else {
     screen = (
-      <main className="narrow">
+      <div className="page-main narrow">
         <h1>Không tìm thấy trang</h1>
-        <AppLink to="/">Về Trang chủ</AppLink>
-      </main>
+        <AppLink to="/" className="case-back">
+          Về Trang chủ
+        </AppLink>
+      </div>
     )
   }
 
@@ -395,7 +440,10 @@ function AppContent() {
       sseConnected={sse.connected}
       theme={theme}
       onToggleTheme={toggleTheme}
-      onOpenCommandBar={() => setCommandOpen(true)}
+      onOpenCommandBar={() => {
+        setAmbientOpen(false)
+        setCommandOpen(true)
+      }}
       ambientOpen={ambientOpen}
       onToggleAmbient={() => setAmbientOpen((prev) => !prev)}
       onCloseAmbient={() => setAmbientOpen(false)}
@@ -411,9 +459,9 @@ function AppContent() {
     >
       <Suspense
         fallback={
-          <main className="narrow">
+          <div className="page-main narrow">
             <p role="status">Đang tải…</p>
-          </main>
+          </div>
         }
       >
         {screen}

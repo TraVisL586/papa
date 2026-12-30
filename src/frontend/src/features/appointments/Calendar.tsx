@@ -172,7 +172,9 @@ export function Calendar({
   )
 
   return (
-    <main className={embedded ? 'calendar-page calendar-embedded' : 'narrow calendar-page'}>
+    <div
+      className={embedded ? 'calendar-page calendar-embedded' : 'page-main narrow calendar-page'}
+    >
       {!embedded && (
         <>
           <a href="/" className="case-back">
@@ -325,6 +327,6 @@ export function Calendar({
           Tải lại lịch
         </button>
       )}
-    </main>
+    </div>
   )
 }

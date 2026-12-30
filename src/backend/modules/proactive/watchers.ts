@@ -3,7 +3,6 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Pool, PoolClient } from 'pg'
 import type { PgBoss } from 'pg-boss'
 import { z } from 'zod'
-import { isHardLockedActionClass } from '../../../shared/proactive.ts'
 import { transaction } from '../../platform/transaction.mjs'
 import { computeExpenseSummary } from '../expenses/service.ts'
 import { executeMcpTool } from '../mcp-hub/client.ts'
@@ -161,15 +160,25 @@ export async function runWatcherById(
       summary = 'Chưa có lịch hẹn nào để theo dõi.'
     }
   } else if (watcher.source_kind === 'mcp_tool' && watcher.server_id && watcher.tool_name) {
-    // Only allow L0 read tools to run automatically in background watchers.
+    // Only allow L0 read tools to run automatically in background watchers, respecting tool policies.
     const {
       rows: [toolMeta],
-    } = await pool.query<{ hard_locked_l3: boolean; default_tier: string }>(
-      `SELECT hard_locked_l3, default_tier FROM mcp_tool_cache
-       WHERE owner_id = $1 AND server_id = $2::uuid AND tool_name = $3`,
+    } = await pool.query<{
+      hard_locked_l3: boolean
+      default_tier: string
+      policy_mode: string | null
+    }>(
+      `SELECT c.hard_locked_l3, c.default_tier, p.mode AS policy_mode
+       FROM mcp_tool_cache c
+       LEFT JOIN mcp_tool_policies p
+         ON p.owner_id = c.owner_id AND p.server_id = c.server_id AND p.tool_name = c.tool_name
+       WHERE c.owner_id = $1 AND c.server_id = $2::uuid AND c.tool_name = $3`,
       [ownerId, watcher.server_id, watcher.tool_name],
     )
-    if (!toolMeta || toolMeta.hard_locked_l3 || toolMeta.default_tier !== 'L0') {
+    if (toolMeta?.policy_mode === 'disabled' || toolMeta?.policy_mode === 'prepare') {
+      summary = `Công cụ ${watcher.tool_name} bị chặn tự chạy theo chính sách "${toolMeta.policy_mode}".`
+      snapshot = { blocked: true, policyMode: toolMeta.policy_mode }
+    } else if (!toolMeta || toolMeta.hard_locked_l3 || toolMeta.default_tier !== 'L0') {
       summary = 'Watcher chỉ được phép tự chạy công cụ MCP mức đọc (L0).'
       snapshot = { blocked: true }
     } else {
@@ -309,11 +318,24 @@ export function registerWatchersModule(
       }
       const {
         rows: [toolMeta],
-      } = await pool.query<{ hard_locked_l3: boolean; default_tier: string }>(
-        `SELECT hard_locked_l3, default_tier FROM mcp_tool_cache
-         WHERE owner_id = $1 AND server_id = $2::uuid AND tool_name = $3`,
+      } = await pool.query<{
+        hard_locked_l3: boolean
+        default_tier: string
+        policy_mode: string | null
+      }>(
+        `SELECT c.hard_locked_l3, c.default_tier, p.mode AS policy_mode
+         FROM mcp_tool_cache c
+         LEFT JOIN mcp_tool_policies p
+           ON p.owner_id = c.owner_id AND p.server_id = c.server_id AND p.tool_name = c.tool_name
+         WHERE c.owner_id = $1 AND c.server_id = $2::uuid AND c.tool_name = $3`,
         [ownerId, input.serverId, input.toolName],
       )
+      if (toolMeta?.policy_mode === 'disabled' || toolMeta?.policy_mode === 'prepare') {
+        return reply.code(400).send({
+          code: 'mcp-tool-policy-blocked',
+          error: `Công cụ MCP này đang ở chính sách "${toolMeta.policy_mode}" nên không thể gắn vào watcher nền.`,
+        })
+      }
       if (!toolMeta || toolMeta.hard_locked_l3 || toolMeta.default_tier !== 'L0') {
         return reply.code(400).send({
           code: 'l0-only-watcher',
@@ -322,10 +344,7 @@ export function registerWatchersModule(
       }
     }
 
-    const actionClass =
-      input.tier === 'L3' || isHardLockedActionClass('watcher_alert')
-        ? 'watcher_alert'
-        : 'watcher_alert'
+    const actionClass = 'watcher_alert'
     const {
       rows: [created],
     } = await pool.query<WatcherRow>(

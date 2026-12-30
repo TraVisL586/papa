@@ -92,6 +92,7 @@ const expectedMigrations = [
   '042_papa_v3_rpd_budget.sql',
   '043_papa_ai_usage_budget.sql',
   '044_papa_decision_gate_usage.sql',
+  '045_papa_v371_memory_and_l3_claim.sql',
 ]
 
 // 1. Clean DB run + idempotency + --status verification against real migrations/
@@ -226,6 +227,33 @@ await withTempDatabase(async (dbUrl) => {
     )
   }
   await queryDb(dbUrl, `DELETE FROM llm_rpd_usage WHERE owner_id = 'mig-044-probe'`)
+
+  // Verify migration 045 expanded agent_conversational_memories field check and proactive_action_ledger status check
+  const mig045Owner = randomUUID()
+  for (const field of [
+    'personal.communication_style',
+    'personal.routine',
+    'study.focus_hours',
+    'study.courses',
+    'finance.savings_goal',
+  ]) {
+    await queryDb(
+      dbUrl,
+      `INSERT INTO agent_conversational_memories (owner_id, field, version, value, evidence)
+       VALUES ($1::uuid, $2, 1, 'probe-value', '{"quote":"probe"}'::jsonb)`,
+      [mig045Owner, field],
+    )
+  }
+  await queryDb(dbUrl, `DELETE FROM agent_conversational_memories WHERE owner_id = $1::uuid`, [
+    mig045Owner,
+  ])
+  await queryDb(
+    dbUrl,
+    `INSERT INTO proactive_action_ledger
+       (owner_id, action_class, tier, status, risk_level, title, summary)
+     VALUES ('mig-045-probe', 'mcp_l3_tool_call', 'L3', 'executing', 'high', 'probe', 'probe')`,
+  )
+  await queryDb(dbUrl, `DELETE FROM proactive_action_ledger WHERE owner_id = 'mig-045-probe'`)
 
   const { rows: v3Indexes } = await queryDb(
     dbUrl,

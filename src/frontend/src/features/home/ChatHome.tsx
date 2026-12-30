@@ -150,6 +150,7 @@ export function ChatHome({
   const [activeModel, setActiveModel] = useState<string | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
   const [slashNavMode, setSlashNavMode] = useState<'keyboard' | 'pointer'>('keyboard')
+  const [slashPaletteForced, setSlashPaletteForced] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [showJumpBottom, setShowJumpBottom] = useState(false)
 
@@ -157,7 +158,10 @@ export function ChatHome({
   const endRef = useRef<HTMLDivElement>(null)
   const initialScrolledRef = useRef(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const composerInnerRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const historyAbortRef = useRef<AbortController | null>(null)
+  const historySeqRef = useRef(0)
   const slashItemRefs = useRef<Map<number, HTMLButtonElement | null>>(new Map())
   const nearBottomRef = useRef(true)
   const skillsRef = useRef<PublicChatSkill[]>(skills)
@@ -204,15 +208,26 @@ export function ChatHome({
   }, [])
 
   const loadHistory = useCallback(async () => {
+    historyAbortRef.current?.abort()
+    const controller = new AbortController()
+    historyAbortRef.current = controller
+    const seq = ++historySeqRef.current
     try {
       const res = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}`, {
         cache: 'no-store',
+        signal: controller.signal,
       })
       if (!res.ok) return
       const data = (await res.json()) as { turns?: TurnItem[] }
-      setTurns(Array.isArray(data.turns) ? data.turns : [])
+      if (seq === historySeqRef.current && !controller.signal.aborted) {
+        setTurns(Array.isArray(data.turns) ? data.turns : [])
+      }
     } catch {
-      // Keep UI interactive even if history fails to load.
+      // Keep UI interactive even if history fails to load or was aborted.
+    } finally {
+      if (historyAbortRef.current === controller) {
+        historyAbortRef.current = null
+      }
     }
   }, [conversationId])
 
@@ -247,14 +262,35 @@ export function ChatHome({
       window.removeEventListener('papa:prefill-prompt', onPrefill)
       window.removeEventListener('papa:chat-reload', onReload)
       window.removeEventListener('papa:demo-reset', onReload)
+      historyAbortRef.current?.abort()
       abortRef.current?.abort()
     }
   }, [loadHistory, checkByok, loadSkills])
 
   useEffect(() => {
-    const prefill = new URLSearchParams(window.location.search).get('prefill')
-    if (prefill) setInput(prefill)
+    const url = new URL(window.location.href)
+    const prefill = url.searchParams.get('prefill')
+    if (prefill) {
+      setInput(prefill)
+      url.searchParams.delete('prefill')
+      window.history.replaceState(window.history.state, '', url)
+    }
   }, [])
+
+  useEffect(() => {
+    if (!slashPaletteForced) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        composerInnerRef.current &&
+        event.target instanceof Node &&
+        !composerInnerRef.current.contains(event.target)
+      ) {
+        setSlashPaletteForced(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [slashPaletteForced])
 
   useEffect(() => {
     const el = inputRef.current
@@ -302,12 +338,13 @@ export function ChatHome({
   }, [turns.length, pendingTurn])
 
   const slashQuery = useMemo(() => {
-    if (activeSkill) return null
     const trimmed = input.trimStart()
-    if (!trimmed.startsWith('/')) return null
-    if (/\s/.test(trimmed)) return null
-    return trimmed.toLowerCase()
-  }, [input, activeSkill])
+    if (!activeSkill && trimmed.startsWith('/') && !/\s/.test(trimmed)) {
+      return trimmed.toLowerCase()
+    }
+    if (slashPaletteForced) return '/'
+    return null
+  }, [input, activeSkill, slashPaletteForced])
 
   const matchingSkills = useMemo(() => {
     if (slashQuery === null) return []
@@ -345,11 +382,13 @@ export function ChatHome({
 
   function attachSkill(skill: PublicChatSkill) {
     setActiveSkill(skill)
+    setSlashPaletteForced(false)
     setInput('')
     window.setTimeout(() => inputRef.current?.focus(), 0)
   }
 
   function handleSelectSkill(skill: PublicChatSkill, forceAttach = false) {
+    setSlashPaletteForced(false)
     if (forceAttach || skill.requiresArgs) {
       attachSkill(skill)
       return
@@ -359,8 +398,13 @@ export function ChatHome({
     void sendMessage(skill.defaultPrompt ?? skill.label, skill)
   }
 
-  async function sendMessage(rawText?: string, forcedSkill?: PublicChatSkill | null) {
+  async function sendMessage(
+    rawText?: string,
+    forcedSkill?: PublicChatSkill | null,
+    options?: { preserveComposer?: boolean },
+  ) {
     if (busy) return
+    const preserveComposer = options?.preserveComposer === true
     const candidate = (rawText ?? input).trim()
     let selectedSkill = forcedSkill !== undefined ? forcedSkill : activeSkill
     let bodyMessage = candidate
@@ -380,17 +424,26 @@ export function ChatHome({
       }
     }
 
+    if (!bodyMessage && selectedSkill && !selectedSkill.requiresArgs) {
+      bodyMessage = selectedSkill.defaultPrompt ?? selectedSkill.label
+    }
+
     if (!bodyMessage) return
 
     const turnId = makeTurnId()
     const createdAt = new Date().toISOString()
     const sentDisplayText = bodyMessage
-    const requestMessage = appointmentId
-      ? `[Về cuộc hẹn ${appointmentId}] ${sentDisplayText}`
-      : sentDisplayText
+    const apptPrefix = appointmentId ? `[Về cuộc hẹn ${appointmentId}] ` : ''
+    const requestMessage =
+      apptPrefix && !sentDisplayText.startsWith(apptPrefix)
+        ? `${apptPrefix}${sentDisplayText}`
+        : sentDisplayText
 
-    setInput('')
-    setActiveSkill(null)
+    if (!preserveComposer) {
+      setInput('')
+      setActiveSkill(null)
+      setSlashPaletteForced(false)
+    }
     nearBottomRef.current = true
     setShowJumpBottom(false)
     setPendingTurn({
@@ -531,7 +584,9 @@ export function ChatHome({
           : prev,
       )
     } finally {
-      abortRef.current = null
+      if (abortRef.current === controller) {
+        abortRef.current = null
+      }
     }
   }
 
@@ -614,7 +669,12 @@ export function ChatHome({
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        setInput('')
+        e.nativeEvent.stopImmediatePropagation()
+        if (slashPaletteForced) {
+          setSlashPaletteForced(false)
+        } else {
+          setInput('')
+        }
         return
       }
     }
@@ -644,6 +704,18 @@ export function ChatHome({
 
       <div ref={scrollRef} className="hero-chat-scroll" onScroll={handleScroll}>
         <div className="hero-chat-inner">
+          {appointmentId && (
+            <div className="chat-context-banner" role="note">
+              <span>Đang trao đổi về cuộc hẹn</span>
+              <a
+                className="chat-context-link"
+                href={`/ca-nhan/cuoc-hen/${encodeURIComponent(appointmentId)}`}
+              >
+                Xem chi tiết cuộc hẹn
+              </a>
+            </div>
+          )}
+
           {!hasContent && (
             <div className="hero-greeting">
               <h1>Hôm nay mình giúp gì cho bạn?</h1>
@@ -658,10 +730,7 @@ export function ChatHome({
                     type="button"
                     className="chat-starter-chip"
                     onClick={() => {
-                      const skill = item.skillId
-                        ? (skills.find((s) => s.id === item.skillId) ?? null)
-                        : null
-                      void sendMessage(item.prompt, skill)
+                      void sendMessage(item.prompt, null, { preserveComposer: true })
                     }}
                   >
                     <span>{item.label}</span>
@@ -672,12 +741,7 @@ export function ChatHome({
           )}
 
           {hasContent && (
-            <div
-              className="chat-thread"
-              role="log"
-              aria-live="polite"
-              aria-label="Lịch sử tin nhắn"
-            >
+            <div className="chat-thread" role="log" aria-label="Lịch sử tin nhắn">
               {turns.map((turn) => {
                 const steps = turn.steps ?? turn.response.steps ?? []
                 const skillBadge = turn.response.skillCommand ?? null
@@ -733,7 +797,9 @@ export function ChatHome({
                       {turn.response.widgets && turn.response.widgets.length > 0 && (
                         <WidgetRegistry
                           widgets={turn.response.widgets}
-                          onSendPrompt={(p) => void sendMessage(p)}
+                          onSendPrompt={(p) =>
+                            void sendMessage(p, null, { preserveComposer: true })
+                          }
                           onPrefillPrompt={(p) => setInput(p)}
                         />
                       )}
@@ -820,17 +886,14 @@ export function ChatHome({
 
                     {pendingTurn.text && (
                       <div className="chat-md">
-                        <AssistantAnswer
-                          text={pendingTurn.text}
-                          streaming={pendingTurn.status === 'streaming'}
-                        />
+                        <AssistantAnswer text={pendingTurn.text} />
                       </div>
                     )}
 
                     {pendingTurn.widgets.length > 0 && (
                       <WidgetRegistry
                         widgets={pendingTurn.widgets}
-                        onSendPrompt={(p) => void sendMessage(p)}
+                        onSendPrompt={(p) => void sendMessage(p, null, { preserveComposer: true })}
                         onPrefillPrompt={(p) => setInput(p)}
                       />
                     )}
@@ -873,7 +936,7 @@ export function ChatHome({
       </div>
 
       <div className="hero-composer-dock">
-        <div className="hero-composer-inner">
+        <div ref={composerInnerRef} className="hero-composer-inner">
           {showJumpBottom && !slashOpen && (
             <button
               type="button"
@@ -957,10 +1020,20 @@ export function ChatHome({
               value={input}
               disabled={busy}
               role="combobox"
+              aria-autocomplete="list"
               aria-expanded={slashOpen}
               aria-controls={slashOpen ? 'papa-slash-listbox' : undefined}
               aria-activedescendant={slashOpen ? `papa-slash-opt-${slashIndex}` : undefined}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value
+                setInput(next)
+                if (
+                  slashPaletteForced &&
+                  !(next.trimStart().startsWith('/') && !/\s/.test(next.trimStart()))
+                ) {
+                  setSlashPaletteForced(false)
+                }
+              }}
               onKeyDown={handleKeyDown}
               placeholder={placeholderText}
               aria-label="Nhập tin nhắn cho PAPA"
@@ -974,9 +1047,14 @@ export function ChatHome({
                   aria-pressed={slashOpen}
                   title="Skills có sẵn (/)"
                   onClick={() => {
-                    if (slashOpen) setInput('')
-                    else setInput('/')
-                    setActiveSkill(null)
+                    if (slashOpen) {
+                      setSlashPaletteForced(false)
+                      if (input.trimStart().startsWith('/') && !/\s/.test(input.trimStart())) {
+                        setInput('')
+                      }
+                    } else {
+                      setSlashPaletteForced(true)
+                    }
                     inputRef.current?.focus()
                   }}
                 >

@@ -14,6 +14,7 @@ import {
 } from '../dist/backend/modules/byok/crypto.js'
 import { createOpenRouterFreeNoReasoningFetch } from '../dist/backend/modules/byok/providers.js'
 import {
+  approveAction,
   createPreparedAction,
   undoAction,
   updatePolicy,
@@ -1842,157 +1843,311 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   assert.ok(!resGateA.body.includes(fakeAqKey2))
 
   // 15. v3.7.1 GET /api/skills (built-in + owner private isolation) & POST /api/chat NDJSON skill/steps/error contract
-  await pool.query(
-    `INSERT INTO agent_private_skills (owner_id, domain, version, instructions, review_id)
-     VALUES ($1, 'shopping', 1, 'Luôn trả lời dưới 3 gạch đầu dòng.', $2::uuid)`,
-    [goalA.ownerId, randomUUID()],
-  )
-  const skillsA = await app.inject({
-    method: 'GET',
-    url: '/api/skills',
-    headers: { cookie: cookieA },
-  })
-  const skillsB = await app.inject({
-    method: 'GET',
-    url: '/api/skills',
-    headers: { cookie: cookieB },
-  })
-  assert.equal(skillsA.statusCode, 200, skillsA.body)
-  assert.equal(skillsB.statusCode, 200, skillsB.body)
-  assert.equal(skillsA.headers['cache-control'], 'no-store')
-  const parsedSkillsA = skillsA.json().skills.map((s) => PublicChatSkillSchema.parse(s))
-  const parsedSkillsB = skillsB.json().skills.map((s) => PublicChatSkillSchema.parse(s))
-  assert.ok(parsedSkillsA.some((s) => s.id === 'briefing' && s.source === 'builtin'))
-  assert.ok(parsedSkillsA.some((s) => s.id === 'private-shopping' && s.source === 'private'))
-  assert.ok(
-    !parsedSkillsB.some((s) => s.id === 'private-shopping'),
-    'private skill must not leak to another owner',
-  )
-
   const skillProviderId = randomUUID()
-  await pool.query(
-    `INSERT INTO owner_ai_providers
-       (id, owner_id, provider, label, api_key_ciphertext, default_model, fast_model, is_primary, is_fallback)
-     VALUES ($1::uuid, $2, 'openrouter', 'Skill Test Provider', $3, 'nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3.5-super-vl:free', true, false)`,
-    [
-      skillProviderId,
-      goalA.ownerId,
-      sealOwnerSecret(
-        goalA.ownerId,
-        `byok:${skillProviderId}`,
-        ['sk', 'or', 'v1', 'skill-test-dummy-999999'].join('-'),
-      ),
-    ],
-  )
   const prevGateFlag = process.env.PAPA_DECISION_GATE
   const prevChatFetch = globalThis.fetch
-  process.env.PAPA_DECISION_GATE = '0'
   let seenSystemPrompt = ''
   let forceChatError = false
-  globalThis.fetch = async (_url, init) => {
-    if (forceChatError) {
-      return new Response(JSON.stringify({ error: { message: 'mock upstream boom' } }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      })
-    }
-    const reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
-    const sysMsg = (reqBody.messages ?? []).find((m) => m.role === 'system')
-    seenSystemPrompt = typeof sysMsg?.content === 'string' ? sysMsg.content : ''
-    const encoder = new TextEncoder()
-    const stream = new ReadableStream({
-      start(controller) {
-        const chunk1 = JSON.stringify({
-          id: 'chatcmpl-1',
-          object: 'chat.completion.chunk',
-          choices: [{ index: 0, delta: { content: 'Xin chào! ' }, finish_reason: null }],
-        })
-        const chunk2 = JSON.stringify({
-          id: 'chatcmpl-1',
-          object: 'chat.completion.chunk',
-          choices: [{ index: 0, delta: { content: 'Đã tổng hợp xong.' }, finish_reason: 'stop' }],
-          usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
-        })
-        controller.enqueue(encoder.encode(`data: ${chunk1}\n\n`))
-        controller.enqueue(encoder.encode(`data: ${chunk2}\n\n`))
-        controller.enqueue(encoder.encode('data: [DONE]\n\n'))
-        controller.close()
-      },
-    })
-    return new Response(stream, {
-      status: 200,
-      headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
-    })
-  }
   try {
-    const skillConvoId = randomUUID()
-    const chatRes = await app.inject({
-      method: 'POST',
-      url: '/api/chat',
-      headers: { cookie: cookieA, accept: 'application/x-ndjson' },
-      payload: {
-        id: randomUUID(),
-        conversationId: skillConvoId,
-        skillId: 'briefing',
-        message: 'Tổng hợp ưu tiên hôm nay',
-      },
-    })
-    assert.equal(chatRes.statusCode, 200, chatRes.body)
-    assert.ok(seenSystemPrompt.includes('<active_skill id="briefing" command="/briefing"'))
-    const ndRes = await readNdjson(
-      new Response(chatRes.body, { headers: { 'Content-Type': 'application/x-ndjson' } }),
-      (evt) => {
-        if (evt?.type === 'done' && evt.turn) return { kind: 'done', turn: evt.turn }
-        if (evt?.type === 'error') return { kind: 'error', message: evt.message }
-        return undefined
-      },
+    await pool.query(
+      `INSERT INTO agent_private_skills (owner_id, domain, version, instructions, review_id)
+       VALUES ($1, 'shopping', 1, 'Luôn trả lời dưới 3 gạch đầu dòng.', $2::uuid)`,
+      [goalA.ownerId, randomUUID()],
     )
-    assert.equal(ndRes.kind, 'done')
-    assert.equal(ndRes.turn.response.skillId, 'briefing')
-    assert.equal(ndRes.turn.response.skillCommand, '/briefing')
-    assert.equal(ndRes.turn.response.answer, 'Xin chào! Đã tổng hợp xong.')
-    assert.ok(
-      ndRes.turn.response.steps.some((s) => s.label === 'Kích hoạt Skill /briefing'),
-      'steps must include activated skill trace',
-    )
-
-    // Reload conversation -> steps and skillCommand persist
-    const reloadRes = await app.inject({
+    const skillsA = await app.inject({
       method: 'GET',
-      url: `/api/chat/conversations/${skillConvoId}`,
+      url: '/api/skills',
       headers: { cookie: cookieA },
     })
-    assert.equal(reloadRes.statusCode, 200)
-    const reloadedTurn = reloadRes.json().turns[0]
-    assert.equal(reloadedTurn.response.skillCommand, '/briefing')
-    assert.ok(reloadedTurn.response.steps.some((s) => s.label === 'Kích hoạt Skill /briefing'))
-
-    // Upstream 500 -> clean NDJSON error event (never "Stream ended before the result")
-    forceChatError = true
-    const errChatRes = await app.inject({
-      method: 'POST',
-      url: '/api/chat',
-      headers: { cookie: cookieA, accept: 'application/x-ndjson' },
-      payload: {
-        id: randomUUID(),
-        conversationId: skillConvoId,
-        message: 'Test lỗi upstream',
-      },
+    const skillsB = await app.inject({
+      method: 'GET',
+      url: '/api/skills',
+      headers: { cookie: cookieB },
     })
-    const ndErr = await readNdjson(
-      new Response(errChatRes.body, { headers: { 'Content-Type': 'application/x-ndjson' } }),
-      (evt) => {
-        if (evt?.type === 'done' && evt.turn) return { kind: 'done', turn: evt.turn }
-        if (evt?.type === 'error') return { kind: 'error', message: evt.message }
-        return undefined
-      },
+    assert.equal(skillsA.statusCode, 200, skillsA.body)
+    assert.equal(skillsB.statusCode, 200, skillsB.body)
+    assert.equal(skillsA.headers['cache-control'], 'no-store')
+    const parsedSkillsA = skillsA.json().skills.map((s) => PublicChatSkillSchema.parse(s))
+    const parsedSkillsB = skillsB.json().skills.map((s) => PublicChatSkillSchema.parse(s))
+    assert.ok(parsedSkillsA.some((s) => s.id === 'briefing' && s.source === 'builtin'))
+    assert.ok(parsedSkillsA.some((s) => s.id === 'private-shopping' && s.source === 'private'))
+    assert.ok(
+      !parsedSkillsB.some((s) => s.id === 'private-shopping'),
+      'private skill must not leak to another owner',
     )
-    assert.equal(ndErr.kind, 'error')
-    assert.ok(ndErr.message.length > 0)
+
+    // AI Memory OFF must hide private-shopping from GET /api/skills (goalA is a guest UUID, so seed an app_accounts row)
+    await pool.query(
+      `INSERT INTO app_accounts (id, username, email, ai_memory_enabled)
+       VALUES ($1::uuid, $2, $3, false)
+       ON CONFLICT (id) DO UPDATE SET ai_memory_enabled = false`,
+      [
+        goalA.ownerId,
+        `skilloff_${goalA.ownerId.replace(/-/g, '').slice(0, 12)}`,
+        `skilloff-${goalA.ownerId.slice(0, 8)}@example.invalid`,
+      ],
+    )
+    const skillsAOff = await app.inject({
+      method: 'GET',
+      url: '/api/skills',
+      headers: { cookie: cookieA },
+    })
+    assert.equal(skillsAOff.statusCode, 200, skillsAOff.body)
+    assert.ok(
+      !skillsAOff.json().skills.some((s) => s.id === 'private-shopping'),
+      'private skill must be hidden when AI Memory is OFF',
+    )
+    await pool.query('UPDATE app_accounts SET ai_memory_enabled = true WHERE id = $1::uuid', [
+      goalA.ownerId,
+    ])
+
+    await pool.query(
+      `INSERT INTO owner_ai_providers
+         (id, owner_id, provider, label, api_key_ciphertext, default_model, fast_model, is_primary, is_fallback)
+       VALUES ($1::uuid, $2, 'openrouter', 'Skill Test Provider', $3, 'nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3.5-super-vl:free', true, false)`,
+      [
+        skillProviderId,
+        goalA.ownerId,
+        sealOwnerSecret(
+          goalA.ownerId,
+          `byok:${skillProviderId}`,
+          ['sk', 'or', 'v1', 'skill-test-dummy-999999'].join('-'),
+        ),
+      ],
+    )
+    const skillProviderBId = randomUUID()
+    await pool.query(
+      `INSERT INTO owner_ai_providers
+         (id, owner_id, provider, label, api_key_ciphertext, default_model, fast_model, is_primary, is_fallback)
+       VALUES ($1::uuid, $2, 'openrouter', 'Skill Test Provider B', $3, 'nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3.5-super-vl:free', true, false)`,
+      [
+        skillProviderBId,
+        goalB.ownerId,
+        sealOwnerSecret(
+          goalB.ownerId,
+          `byok:${skillProviderBId}`,
+          ['sk', 'or', 'v1', 'skill-test-dummy-b-9999'].join('-'),
+        ),
+      ],
+    )
+
+    process.env.PAPA_DECISION_GATE = '0'
+    globalThis.fetch = async (_url, init) => {
+      if (forceChatError) {
+        return new Response(JSON.stringify({ error: { message: 'mock upstream boom' } }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      const reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+      const sysMsg = (reqBody.messages ?? []).find((m) => m.role === 'system')
+      seenSystemPrompt = typeof sysMsg?.content === 'string' ? sysMsg.content : ''
+      const encoder = new TextEncoder()
+      const stream = new ReadableStream({
+        start(controller) {
+          const chunk1 = JSON.stringify({
+            id: 'chatcmpl-1',
+            object: 'chat.completion.chunk',
+            choices: [{ index: 0, delta: { content: 'Xin chào! ' }, finish_reason: null }],
+          })
+          const chunk2 = JSON.stringify({
+            id: 'chatcmpl-1',
+            object: 'chat.completion.chunk',
+            choices: [{ index: 0, delta: { content: 'Đã tổng hợp xong.' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+          })
+          controller.enqueue(encoder.encode(`data: ${chunk1}\n\n`))
+          controller.enqueue(encoder.encode(`data: ${chunk2}\n\n`))
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+          controller.close()
+        },
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      })
+    }
+
+    try {
+      const skillConvoId = randomUUID()
+      const chatRes = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { cookie: cookieA, accept: 'application/x-ndjson' },
+        payload: {
+          id: randomUUID(),
+          conversationId: skillConvoId,
+          skillId: 'briefing',
+          message: 'Tổng hợp ưu tiên hôm nay',
+        },
+      })
+      assert.equal(chatRes.statusCode, 200, chatRes.body)
+      assert.ok(seenSystemPrompt.includes('<active_skill id="briefing" command="/briefing"'))
+      const ndRes = await readNdjson(
+        new Response(chatRes.body, { headers: { 'Content-Type': 'application/x-ndjson' } }),
+        (evt) => {
+          if (evt?.type === 'done' && evt.turn) return { kind: 'done', turn: evt.turn }
+          if (evt?.type === 'error') return { kind: 'error', message: evt.message }
+          return undefined
+        },
+      )
+      assert.equal(ndRes.kind, 'done')
+      assert.equal(ndRes.turn.response.skillId, 'briefing')
+      assert.equal(ndRes.turn.response.skillCommand, '/briefing')
+      assert.equal(ndRes.turn.response.answer, 'Xin chào! Đã tổng hợp xong.')
+      assert.ok(
+        ndRes.turn.response.steps.some((s) => s.label === 'Kích hoạt Skill /briefing'),
+        'steps must include activated skill trace',
+      )
+
+      // Cross-owner private skillId must NOT inject ownerA's private instructions into ownerB's prompt
+      seenSystemPrompt = ''
+      const crossSkillRes = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { cookie: cookieB, accept: 'application/x-ndjson' },
+        payload: {
+          id: randomUUID(),
+          conversationId: randomUUID(),
+          skillId: 'private-shopping',
+          message: 'Thử gọi skill riêng người khác',
+        },
+      })
+      assert.equal(crossSkillRes.statusCode, 200, crossSkillRes.body)
+      assert.ok(
+        !seenSystemPrompt.includes('3 gạch đầu dòng'),
+        'owner B must never receive owner A private skill instructions',
+      )
+
+      // Reload conversation -> steps and skillCommand persist
+      const reloadRes = await app.inject({
+        method: 'GET',
+        url: `/api/chat/conversations/${skillConvoId}`,
+        headers: { cookie: cookieA },
+      })
+      assert.equal(reloadRes.statusCode, 200)
+      const reloadedTurn = reloadRes.json().turns[0]
+      assert.equal(reloadedTurn.response.skillCommand, '/briefing')
+      assert.ok(reloadedTurn.response.steps.some((s) => s.label === 'Kích hoạt Skill /briefing'))
+
+      // Upstream 500 -> clean NDJSON error event (never "Stream ended before the result")
+      forceChatError = true
+      const errChatRes = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { cookie: cookieA, accept: 'application/x-ndjson' },
+        payload: {
+          id: randomUUID(),
+          conversationId: skillConvoId,
+          message: 'Test lỗi upstream',
+        },
+      })
+      const ndErr = await readNdjson(
+        new Response(errChatRes.body, { headers: { 'Content-Type': 'application/x-ndjson' } }),
+        (evt) => {
+          if (evt?.type === 'done' && evt.turn) return { kind: 'done', turn: evt.turn }
+          if (evt?.type === 'error') return { kind: 'error', message: evt.message }
+          return undefined
+        },
+      )
+      assert.equal(ndErr.kind, 'error')
+      assert.ok(ndErr.message.length > 0)
+    } finally {
+      await pool.query('DELETE FROM owner_ai_providers WHERE id = $1::uuid', [skillProviderBId])
+    }
+
+    // 16. v3.7.1 writeTaskMemory accepts study.focus_hours (migration 045)
+    await pool.query(
+      `INSERT INTO app_account_policy_events (account_id, purpose, version, granted)
+       VALUES ($1::uuid, 'ai-memory', 'test-v1', true)`,
+      [goalA.ownerId],
+    )
+    const memRepo = createAdaptiveRepository(pool, true)
+    const grantA = await memRepo.readMemoryGrant(goalA.ownerId)
+    assert.ok(grantA)
+    const memSaved = await memRepo.writeTaskMemory(
+      {
+        ownerId: goalA.ownerId,
+        field: 'study.focus_hours',
+        value: '20:00-22:00',
+        evidence: { quote: 'Mình hay học từ 20h đến 22h' },
+      },
+      grantA,
+    )
+    assert.equal(memSaved.saved, true)
+
+    // 17. v3.7.1 MCP L3 atomic 'executing' claim & disabled policy re-check in approveAction
+    const mcpServerId = randomUUID()
+    const mcpToolName = 'send_zalo_test'
+    await pool.query(
+      `INSERT INTO mcp_servers (id, owner_id, slug, name, transport, endpoint_url, enabled)
+       VALUES ($1::uuid, $2, $3, 'Test MCP', 'streamable_http', 'https://example.com/mcp', true)`,
+      [mcpServerId, goalA.ownerId, `test-mcp-${mcpServerId.slice(0, 8)}`],
+    )
+    try {
+      const inflightAction = await createPreparedAction(pool, {
+        ownerId: goalA.ownerId,
+        actionClass: `mcp_l3:test:${mcpToolName}`,
+        tier: 'L3',
+        riskLevel: 'high',
+        title: 'Test L3 In-Flight',
+        summary: 'Test atomic claim',
+        sourceLabel: 'MCP',
+        forwardPayload: {
+          domain: 'mcp',
+          serverId: mcpServerId,
+          toolName: mcpToolName,
+          arguments: { text: 'hello' },
+        },
+      })
+      await pool.query(
+        `UPDATE proactive_action_ledger SET status = 'executing' WHERE id = $1::uuid AND owner_id = $2`,
+        [inflightAction.id, goalA.ownerId],
+      )
+      await assert.rejects(
+        () => approveAction(pool, goalA.ownerId, inflightAction.id, { confirm: true }),
+        (err) => err?.statusCode === 409 && err?.code === 'action-in-flight',
+      )
+
+      const disabledAction = await createPreparedAction(pool, {
+        ownerId: goalA.ownerId,
+        actionClass: `mcp_l3:test:${mcpToolName}`,
+        tier: 'L3',
+        riskLevel: 'high',
+        title: 'Test L3 Disabled Policy',
+        summary: 'Test disabled policy re-check',
+        sourceLabel: 'MCP',
+        forwardPayload: {
+          domain: 'mcp',
+          serverId: mcpServerId,
+          toolName: mcpToolName,
+          arguments: { text: 'hello' },
+        },
+      })
+      await pool.query(
+        `INSERT INTO mcp_tool_policies (owner_id, server_id, tool_name, mode)
+         VALUES ($1, $2::uuid, $3, 'disabled')`,
+        [goalA.ownerId, mcpServerId, mcpToolName],
+      )
+      await assert.rejects(
+        () => approveAction(pool, goalA.ownerId, disabledAction.id, { confirm: true }),
+        (err) => err?.statusCode === 403 && err?.code === 'mcp-tool-disabled',
+      )
+    } finally {
+      await pool.query('DELETE FROM mcp_tool_policies WHERE server_id = $1::uuid', [mcpServerId])
+      await pool.query('DELETE FROM mcp_servers WHERE id = $1::uuid', [mcpServerId])
+      await pool.query('DELETE FROM agent_conversational_memories WHERE owner_id = $1::uuid', [
+        goalA.ownerId,
+      ])
+    }
   } finally {
     globalThis.fetch = prevChatFetch
     if (prevGateFlag === undefined) delete process.env.PAPA_DECISION_GATE
     else process.env.PAPA_DECISION_GATE = prevGateFlag
+    await pool.query(
+      `DELETE FROM app_accounts WHERE id = $1::uuid AND email LIKE 'skilloff-%@example.invalid'`,
+      [goalA.ownerId],
+    )
     await pool.query('DELETE FROM agent_private_skills WHERE owner_id = $1', [goalA.ownerId])
     await pool.query('DELETE FROM owner_ai_providers WHERE id = $1::uuid', [skillProviderId])
   }

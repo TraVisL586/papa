@@ -54,6 +54,7 @@ export function InboxPage() {
   const [filter, setFilter] = useState<'all' | 'open'>('all')
   const requestNumber = useRef(0)
   const controller = useRef<AbortController | undefined>(undefined)
+  const detailPaneRef = useRef<HTMLElement>(null)
 
   async function refresh() {
     controller.current?.abort()
@@ -61,7 +62,7 @@ export function InboxPage() {
     controller.current = current
     const number = ++requestNumber.current
     try {
-      const next = await readInbox(selectedParam)
+      const next = await readInbox(selectedParam, current.signal)
       if (number === requestNumber.current && !current.signal.aborted) {
         setData(next)
         setLoadError('')
@@ -113,7 +114,7 @@ export function InboxPage() {
   }
 
   return (
-    <main className="inbox-page">
+    <div className="inbox-page">
       <header className="inbox-header">
         <div>
           <h1>Hộp thư</h1>
@@ -231,7 +232,17 @@ export function InboxPage() {
                         type="button"
                         className="inbox-thread-item"
                         aria-current={isActive ? 'true' : undefined}
-                        onClick={() => setActivePath(item.path)}
+                        onClick={() => {
+                          setActivePath(item.path)
+                          if (window.innerWidth <= 900) {
+                            window.setTimeout(() => {
+                              detailPaneRef.current?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'start',
+                              })
+                            }, 0)
+                          }
+                        }}
                       >
                         <div className="inbox-thread-top">
                           <strong>{subject}</strong>
@@ -288,6 +299,7 @@ export function InboxPage() {
           </section>
 
           <section
+            ref={detailPaneRef}
             className="panel inbox-detail-pane"
             aria-label="Chi tiết thông báo"
             data-empty={activeThread ? undefined : 'true'}
@@ -366,6 +378,6 @@ export function InboxPage() {
           </section>
         </div>
       )}
-    </main>
+    </div>
   )
 }

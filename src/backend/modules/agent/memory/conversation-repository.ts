@@ -206,5 +206,25 @@ export function createConversationRepository() {
         throw error
       }
     },
+    async deleteConversation(db: Pool | PoolClient | null, owner: string, conversation: string) {
+      if (!db) {
+        memory.delete(key(owner, conversation))
+        summaryMemory.delete(key(owner, conversation))
+        return
+      }
+      await db.query('DELETE FROM agent_chat_turns WHERE recipient = $1 AND conversation_id = $2', [
+        owner,
+        conversation,
+      ])
+      try {
+        await db.query(
+          'DELETE FROM agent_conversation_summaries WHERE recipient = $1 AND conversation_id = $2',
+          [owner, conversation],
+        )
+      } catch (error) {
+        const pgError = error as { code?: string }
+        if (pgError?.code !== '42P01') throw error
+      }
+    },
   }
 }

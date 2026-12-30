@@ -277,7 +277,19 @@ function ApiActionButton({
               ? data.url
               : ''
         if (url) {
-          window.location.assign(url)
+          try {
+            const parsed = new URL(url)
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+              window.location.assign(parsed.toString())
+              return
+            }
+          } catch {
+            // Fall through to safe error feedback.
+          }
+          setFeedback({
+            text: 'Đường dẫn thanh toán không hợp lệ. Vui lòng thử lại.',
+            error: true,
+          })
           return
         }
         setFeedback({

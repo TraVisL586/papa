@@ -42,6 +42,16 @@ export type ExpenseSummary = {
   categories: Array<{ category: string; amountVnd: number; count: number }>
 }
 
+export function formatPgDate(value: Date | string): string {
+  if (value instanceof Date) {
+    const y = value.getFullYear()
+    const m = String(value.getMonth() + 1).padStart(2, '0')
+    const d = String(value.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+  return String(value).slice(0, 10)
+}
+
 export async function computeExpenseSummary(
   db: DbQueryable,
   ownerId: string,
@@ -118,10 +128,7 @@ export async function computeExpenseSummary(
     amountVnd: Number(b.amount_vnd),
     category: b.category,
     dueDay: b.due_day,
-    nextDueDate:
-      b.next_due_date instanceof Date
-        ? b.next_due_date.toISOString().slice(0, 10)
-        : String(b.next_due_date).slice(0, 10),
+    nextDueDate: formatPgDate(b.next_due_date),
     version: b.version,
   }))
   const upcomingBillsTotalVnd = upcomingBills.reduce((s, b) => s + b.amountVnd, 0)
@@ -260,10 +267,7 @@ export async function emitDueBillSignals(
     [ownerId, horizonDate],
   )
   for (const bill of bills) {
-    const dueDate =
-      bill.next_due_date instanceof Date
-        ? bill.next_due_date.toISOString().slice(0, 10)
-        : String(bill.next_due_date).slice(0, 10)
+    const dueDate = formatPgDate(bill.next_due_date)
     await emitLifeSignal(
       client,
       {

@@ -39,11 +39,13 @@ export function CommandBar({
   const inputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
+  const didExecuteRef = useRef(false)
   const itemRefs = useRef<Map<number, HTMLButtonElement | null>>(new Map())
 
   useEffect(() => {
     const dialog = dialogRef.current
     if (open) {
+      didExecuteRef.current = false
       triggerRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null
       setQuery('')
@@ -52,7 +54,9 @@ export function CommandBar({
       window.setTimeout(() => inputRef.current?.focus(), 0)
     } else if (dialog?.open) {
       dialog.close()
-      window.setTimeout(() => triggerRef.current?.focus(), 0)
+      if (!didExecuteRef.current) {
+        window.setTimeout(() => triggerRef.current?.focus(), 0)
+      }
     }
   }, [open])
 
@@ -245,6 +249,7 @@ export function CommandBar({
 
   function execute(item: CommandAction | undefined) {
     if (!item) return
+    didExecuteRef.current = true
     onClose()
     item.run()
   }
@@ -273,6 +278,11 @@ export function CommandBar({
             ref={inputRef}
             type="text"
             value={query}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls="papa-cmd-listbox"
+            aria-activedescendant={filtered.length ? `papa-cmd-opt-${activeIndex}` : undefined}
             placeholder="Tìm màn hình, mở Canvas, hoặc chạy kịch bản Demo…"
             aria-label="Tìm lệnh"
             onChange={(e) => setQuery(e.target.value)}
@@ -300,7 +310,12 @@ export function CommandBar({
           <span className="papa-kbd">Esc</span>
         </div>
 
-        <div className="cmd-list" role="listbox">
+        <div
+          id="papa-cmd-listbox"
+          className="cmd-list"
+          role="listbox"
+          aria-label="Danh sách lệnh nhanh"
+        >
           {groups.length === 0 ? (
             <p className="papa-empty">Không tìm thấy lệnh phù hợp.</p>
           ) : (
@@ -310,6 +325,7 @@ export function CommandBar({
                 {group.items.map(({ action, index }) => (
                   <button
                     key={action.id}
+                    id={`papa-cmd-opt-${index}`}
                     ref={(node) => {
                       if (node) itemRefs.current.set(index, node)
                       else itemRefs.current.delete(index)

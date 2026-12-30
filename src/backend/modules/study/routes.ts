@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Pool } from 'pg'
 import type { PgBoss } from 'pg-boss'
 import { z } from 'zod'
+import { redactSecrets } from '../byok/crypto.ts'
 import { ByokError, validateSafeEndpointUrl } from '../byok/providers.ts'
 import {
   STUDY_SYNC_QUEUE,
@@ -152,9 +153,14 @@ export function registerStudyModule(
     try {
       return await syncRemoteIcsFeed(pool, ownerId, params.data.id, { boss })
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Chưa đồng bộ được lịch .ics.'
+      const safeMsg = redactSecrets(
+        rawMsg.replace(/https?:\/\/[^\s?#]+[?#][^\s]*/gi, '[redacted-url]'),
+        [],
+      ).slice(0, 200)
       return reply.code(502).send({
         code: 'sync-failed',
-        error: err instanceof Error ? err.message : 'Chưa đồng bộ được lịch .ics.',
+        error: safeMsg,
       })
     }
   })

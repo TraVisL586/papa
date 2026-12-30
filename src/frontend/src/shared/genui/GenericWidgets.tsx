@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { post } from '../http'
+import { useConfirmDialog } from '../proactive/ConfirmDialog'
 import type {
   GenericActionConfirmWidget,
   GenericChecklistWidget,
@@ -28,9 +29,9 @@ export function GenericKvCardWidgetView({ widget }: { widget: GenericKvCardWidge
         {metrics.map((m, idx) => {
           const color =
             m.tone === 'danger'
-              ? 'var(--danger, #b42318)'
+              ? 'var(--danger)'
               : m.tone === 'warn'
-                ? 'var(--warning, #b54708)'
+                ? 'var(--warn)'
                 : m.tone === 'good'
                   ? 'var(--primary)'
                   : 'var(--ink)'
@@ -41,7 +42,7 @@ export function GenericKvCardWidgetView({ widget }: { widget: GenericKvCardWidge
                 border: '1px solid var(--border)',
                 borderRadius: '10px',
                 padding: '10px 12px',
-                background: 'var(--surface-sunken, var(--surface))',
+                background: 'var(--surface)',
                 display: 'grid',
                 gap: '4px',
               }}
@@ -180,9 +181,9 @@ export function GenericChecklistWidgetView({ widget }: { widget: GenericChecklis
                   border: '1px solid var(--border)',
                   color:
                     item.urgency === 'urgent'
-                      ? 'var(--danger, #b42318)'
+                      ? 'var(--danger)'
                       : item.urgency === 'attention'
-                        ? 'var(--warning, #b54708)'
+                        ? 'var(--warn)'
                         : 'var(--primary)',
                 }}
               >
@@ -291,7 +292,7 @@ export function GenericMediaCardWidgetView({ widget }: { widget: GenericMediaCar
             padding: '12px',
             borderRadius: '10px',
             border: '1px solid var(--border)',
-            background: 'var(--surface-sunken, var(--surface))',
+            background: 'var(--surface)',
             whiteSpace: 'pre-wrap',
             fontFamily: 'inherit',
             fontSize: '0.88rem',
@@ -320,6 +321,7 @@ export function GenericMediaCardWidgetView({ widget }: { widget: GenericMediaCar
 
 export function GenericActionConfirmWidgetView({ widget }: { widget: GenericActionConfirmWidget }) {
   const { actionId, serviceName, toolName, tier, riskReason, previewFields } = widget.data
+  const confirm = useConfirmDialog()
   const [status, setStatus] = useState<'pending' | 'busy' | 'approved' | 'dismissed' | 'error'>(
     'pending',
   )
@@ -327,6 +329,16 @@ export function GenericActionConfirmWidgetView({ widget }: { widget: GenericActi
 
   async function decide(kind: 'approve' | 'dismiss') {
     if (!actionId || status === 'busy') return
+    if (kind === 'approve' && tier === 'L3') {
+      const ok = await confirm({
+        title: `Xác nhận L3: ${serviceName}`,
+        body: `${riskReason}\n\nThao tác "${toolName}" bị khóa cứng L3 và cần xác nhận trực tiếp trước khi thực thi.`,
+        confirmLabel: 'Xác nhận thực hiện',
+        cancelLabel: 'Để sau',
+        danger: true,
+      })
+      if (!ok) return
+    }
     setStatus('busy')
     setErrorMsg('')
     try {
@@ -371,7 +383,7 @@ export function GenericActionConfirmWidgetView({ widget }: { widget: GenericActi
             padding: '3px 8px',
             borderRadius: '999px',
             border: '1px solid currentColor',
-            color: tier === 'L3' ? 'var(--danger, #b42318)' : 'var(--warning, #b54708)',
+            color: tier === 'L3' ? 'var(--danger)' : 'var(--warn)',
           }}
         >
           {tier === 'L3' ? 'Khóa L3' : 'Duyệt L1'}
@@ -399,7 +411,7 @@ export function GenericActionConfirmWidgetView({ widget }: { widget: GenericActi
         </p>
       )}
       {errorMsg && (
-        <p role="alert" style={{ margin: 0, color: 'var(--danger, #b42318)' }}>
+        <p role="alert" style={{ margin: 0, color: 'var(--danger)' }}>
           {errorMsg}
         </p>
       )}

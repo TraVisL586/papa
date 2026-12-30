@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { post } from '../../shared/http'
+import { useConfirmDialog } from '../../shared/proactive/ConfirmDialog'
 import {
   createOutboundChannel,
   deleteOutboundChannel,
@@ -102,6 +103,7 @@ const SEVERITY_LABEL: Record<SignalSeverity, string> = {
 }
 
 export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
+  const confirm = useConfirmDialog()
   const [section, setSection] = useState<'byok' | 'mcp' | 'outbound'>('byok')
   const [catalog, setCatalog] = useState<ProviderCatalogItem[]>([])
   const [providers, setProviders] = useState<ByokProvider[]>([])
@@ -277,25 +279,49 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
     setError('')
     setNotice('')
     try {
-      const res = await fetch(`/api/byok/providers/${id}/verify`, post({}))
-      const data = await res.json()
-      setNotice(
-        data.ok
-          ? `Kết nối OK (${data.latencyMs} ms)`
-          : `Thất bại: ${data.error || data.errorCode} (${data.latencyMs} ms)`,
-      )
+      const res = await fetch(`/api/byok/providers/${encodeURIComponent(id)}/verify`, post({}))
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || `Kiểm tra kết nối thất bại (HTTP ${res.status}).`)
+      }
+      if (data.ok) {
+        setNotice(`Kết nối OK (${data.latencyMs} ms)`)
+      } else {
+        setError(`Thất bại: ${data.error || data.errorCode} (${data.latencyMs} ms)`)
+      }
       await loadAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chưa kiểm tra được kết nối provider.')
     } finally {
       setBusy(false)
     }
   }
 
-  async function deleteProvider(id: string) {
+  async function deleteProvider(provider: ByokProvider) {
+    const ok = await confirm({
+      title: `Xóa provider "${provider.label}"?`,
+      body: 'API key đã mã hóa của nhà cung cấp này sẽ bị gỡ khỏi tài khoản.',
+      confirmLabel: 'Xóa',
+      cancelLabel: 'Hủy',
+      danger: true,
+    })
+    if (!ok) return
     setBusy(true)
+    setError('')
+    setNotice('')
     try {
-      await fetch(`/api/byok/providers/${id}`, { method: 'DELETE' })
+      const res = await fetch(`/api/byok/providers/${encodeURIComponent(provider.id)}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || 'Chưa xóa được provider.')
+      }
+      setNotice(`Đã xóa provider "${provider.label}".`)
       window.dispatchEvent(new CustomEvent('papa:byok-refresh'))
       await loadAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chưa xóa được provider.')
     } finally {
       setBusy(false)
     }
@@ -417,11 +443,30 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
     }
   }
 
-  async function deleteServer(id: string) {
+  async function deleteServer(server: McpServer) {
+    const ok = await confirm({
+      title: `Gỡ MCP server "${server.name}"?`,
+      body: 'Các công cụ đã đồng bộ từ server này sẽ ngừng khả dụng.',
+      confirmLabel: 'Gỡ',
+      cancelLabel: 'Hủy',
+      danger: true,
+    })
+    if (!ok) return
     setBusy(true)
+    setError('')
+    setNotice('')
     try {
-      await fetch(`/api/mcp/servers/${id}`, { method: 'DELETE' })
+      const res = await fetch(`/api/mcp/servers/${encodeURIComponent(server.id)}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || 'Chưa gỡ được MCP server.')
+      }
+      setNotice(`Đã gỡ MCP server "${server.name}".`)
       await loadAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chưa gỡ được MCP server.')
     } finally {
       setBusy(false)
     }
@@ -490,10 +535,20 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
   }
 
   async function handleDeleteChannel(ch: OutboundChannel) {
+    const ok = await confirm({
+      title: `Xóa kênh đẩy "${ch.label}"?`,
+      body: 'PAPA sẽ ngừng gửi thông báo chủ động qua kênh này.',
+      confirmLabel: 'Xóa',
+      cancelLabel: 'Hủy',
+      danger: true,
+    })
+    if (!ok) return
     setBusy(true)
     setError('')
+    setNotice('')
     try {
       await deleteOutboundChannel(ch.id)
+      setNotice(`Đã xóa kênh đẩy "${ch.label}".`)
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       await loadAll()
     } catch (err) {
@@ -747,7 +802,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                         type="button"
                         className="secondary"
                         disabled={busy}
-                        onClick={() => void deleteProvider(p.id)}
+                        onClick={() => void deleteProvider(p)}
                       >
                         Xóa
                       </button>
@@ -818,7 +873,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                         type="button"
                         className="secondary"
                         disabled={busy}
-                        onClick={() => void deleteServer(s.id)}
+                        onClick={() => void deleteServer(s)}
                       >
                         Gỡ
                       </button>
@@ -982,7 +1037,7 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                     />
                   </label>
                 ))}
-                {selectedPreset.requiresRiskAck && (
+                {(selectedPreset.requiresRiskAck || selectedPreset.transport === 'stdio') && (
                   <label className="papa-checkbox-row">
                     <input
                       type="checkbox"
@@ -991,15 +1046,20 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
                       required
                     />
                     <span>
-                      Tôi hiểu rõ rủi ro (kể cả khả năng khóa tài khoản khi dùng connector không
-                      chính thức như Zalo local) và tự chịu trách nhiệm.
+                      {selectedPreset.requiresRiskAck
+                        ? 'Tôi hiểu rõ rủi ro (kể cả khả năng khóa tài khoản khi dùng connector không chính thức như Zalo local) và tự chịu trách nhiệm.'
+                        : 'Tôi hiểu rằng máy chủ MCP này chạy lệnh cục bộ (stdio) trên máy và đã kiểm tra nguồn mã đáng tin cậy.'}
                     </span>
                   </label>
                 )}
                 <div className="papa-row-actions">
                   <button
                     type="submit"
-                    disabled={busy || (selectedPreset.requiresRiskAck && !riskAck)}
+                    disabled={
+                      busy ||
+                      ((selectedPreset.requiresRiskAck || selectedPreset.transport === 'stdio') &&
+                        !riskAck)
+                    }
                   >
                     Thêm MCP Server
                   </button>
@@ -1278,5 +1338,9 @@ export function HubCanvas({ standalone = false }: { standalone?: boolean }) {
     </div>
   )
 
-  return standalone ? <main className="narrow papa-canvas-standalone">{content}</main> : content
+  return standalone ? (
+    <div className="page-main narrow papa-canvas-standalone">{content}</div>
+  ) : (
+    content
+  )
 }

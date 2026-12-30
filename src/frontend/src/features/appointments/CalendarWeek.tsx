@@ -1,6 +1,16 @@
 import { useState } from 'react'
 import { SourceLabel } from '../../shared/ui/SourceLabel'
 
+function safeHttpsUrl(url: string | null | undefined): string | null {
+  if (!url) return null
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' ? parsed.toString() : null
+  } catch {
+    return null
+  }
+}
+
 const zone = 'Asia/Ho_Chi_Minh'
 const dayKey = new Intl.DateTimeFormat('sv-SE', {
   year: 'numeric',
@@ -133,7 +143,7 @@ export function CalendarWeek({
                   </div>
                   <div className="calendar-event">
                     {event.casePath ? (
-                      <a href={event.casePath + '?trong-chat=1'} data-calendar-case={source}>
+                      <a href={event.casePath} data-calendar-case={source}>
                         <strong>{event.title}</strong>
                       </a>
                     ) : (
@@ -144,11 +154,15 @@ export function CalendarWeek({
                         ? event.location
                         : labels[event.status]}
                     </small>
-                    {event.status !== 'cancelled' && event.preparation?.joinUrl && (
-                      <a href={event.preparation.joinUrl} target="_blank" rel="noreferrer">
-                        Vào phòng họp
-                      </a>
-                    )}
+                    {event.status !== 'cancelled' &&
+                      (() => {
+                        const safeJoin = safeHttpsUrl(event.preparation?.joinUrl)
+                        return safeJoin ? (
+                          <a href={safeJoin} target="_blank" rel="noreferrer">
+                            Vào phòng họp
+                          </a>
+                        ) : null
+                      })()}
                   </div>
                 </li>
               ))}

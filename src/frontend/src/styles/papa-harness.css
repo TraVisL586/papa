@@ -440,9 +440,13 @@
 }
 
 /* ---------- Main Area & Slim 44px Top Strip ---------- */
+main.harness-main,
 .harness-main {
   flex: 1;
   min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -809,6 +813,8 @@
 
 .harness-steps {
   margin: 0 0 8px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 0.78rem;
   color: var(--ink-muted);
 }
@@ -831,19 +837,34 @@
 .harness-steps ul {
   margin: 6px 0 0;
   padding: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
   list-style: none;
   display: grid;
-  gap: 4px;
+  gap: 6px;
   border-radius: var(--radius-control);
   background: var(--surface);
   border: 1px solid var(--border);
+  overflow-x: hidden;
 }
 
 .harness-steps li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: start;
+  gap: 4px 12px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 520px) {
+  .harness-steps li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
 }
 
 .hero-composer-dock {
@@ -947,10 +968,37 @@
   color: var(--ink-subtle);
   font-family: var(--font-mono);
   font-size: 0.7rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.chat-context-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-inner);
+  background: var(--primary-soft);
+  color: var(--ink-primary);
+  font-size: 0.84rem;
+}
+
+.chat-context-link {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
   white-space: nowrap;
-  max-width: 55%;
+}
+
+.chat-context-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .chat-md {
@@ -1432,8 +1480,18 @@
   .harness-row-compact,
   .harness-new-chat,
   .harness-tab,
-  .harness-model-chip {
+  .harness-model-chip,
+  .harness-steps summary,
+  .papa-details summary,
+  .harness-brand,
+  .harness-drawer-brand {
     min-height: 44px;
+  }
+  .harness-topbar,
+  .harness-workbench-head {
+    min-height: 44px;
+    height: auto;
+    padding-block: 4px;
   }
   .harness-topbar .ambient-trigger {
     min-height: 44px;
@@ -1502,6 +1560,10 @@
   min-height: 0;
   overscroll-behavior: contain;
   padding: 12px 16px;
+}
+
+.demo-modal-error {
+  margin: 0 0 10px;
 }
 
 .demo-modal-card .demo-drawer-footer {

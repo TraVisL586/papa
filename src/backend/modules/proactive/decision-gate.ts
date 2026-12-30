@@ -10,6 +10,7 @@ import type {
 import { redactSecrets } from '../byok/crypto.ts'
 import {
   defaultAllowLoopback,
+  listOwnerAllApiKeys,
   listOwnerGoogleApiKeys,
   safeFetch,
   validateSafeEndpointUrl,
@@ -490,10 +491,14 @@ export async function evaluateProactiveDecisionGate(
 
   const keys = await resolveDecisionApiKeys(pool, ownerId, env)
   if (keys.length === 0) return null
+  const allOwnerSecrets = await listOwnerAllApiKeys(pool, ownerId, env).catch(() => [])
+  const extraSecrets = [...new Set([...keys, ...allOwnerSecrets])]
 
   const inputTruncated =
+    goal.title.length > 160 ||
     goal.description.length > MAX_GOAL_FIELD_CHARS ||
     goal.contextNotes.length > MAX_GOAL_FIELD_CHARS ||
+    digest.gapsDetected.length > 6 ||
     digest.textDigest.length > MAX_DIGEST_CHARS
 
   const rawInput = JSON.stringify({
@@ -510,7 +515,7 @@ export async function evaluateProactiveDecisionGate(
     gapsDetected: digest.gapsDetected.slice(0, 6),
     digestSummary: digest.textDigest.slice(0, MAX_DIGEST_CHARS),
   })
-  const sanitizedInput = sanitizeDecisionInput(rawInput, keys)
+  const sanitizedInput = sanitizeDecisionInput(rawInput, extraSecrets)
 
   const res = await callDecisionsApiWithRotation({
     config,
@@ -611,8 +616,10 @@ export async function evaluateChatPreRouter(
 
   const keys = await resolveDecisionApiKeys(pool, ownerId, env)
   if (keys.length === 0) return null
+  const allOwnerSecrets = await listOwnerAllApiKeys(pool, ownerId, env).catch(() => [])
+  const extraSecrets = [...new Set([...keys, ...allOwnerSecrets])]
 
-  const sanitizedInput = sanitizeDecisionInput(trimmed.slice(0, 1200), keys)
+  const sanitizedInput = sanitizeDecisionInput(trimmed.slice(0, 4000), extraSecrets)
   const res = await callDecisionsApiWithRotation({
     config,
     keys,

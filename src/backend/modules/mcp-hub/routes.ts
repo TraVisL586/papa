@@ -174,6 +174,12 @@ export function registerMcpHubModule(
     }
     const input = parsed.data
     const preset = getMcpPreset(input.presetId)
+    if (input.transport === 'stdio' && !input.riskAcknowledged) {
+      return reply.code(400).send({
+        code: 'risk-ack-required',
+        error: 'Máy chủ MCP chạy lệnh cục bộ (stdio) luôn yêu cầu xác nhận rủi ro trước khi thêm.',
+      })
+    }
     if (preset?.requiresRiskAck && !input.riskAcknowledged) {
       return reply.code(400).send({
         code: 'risk-ack-required',
@@ -297,12 +303,12 @@ export function registerMcpHubModule(
       nextCommand !== existing.command ||
       JSON.stringify(nextArgs) !== JSON.stringify(existing.args ?? [])
     const nextRiskAck = input.riskAcknowledged ?? existing.risk_acknowledged
-    if (preset?.requiresRiskAck && nextEnabled) {
+    if ((existing.transport === 'stdio' || preset?.requiresRiskAck) && nextEnabled) {
       if (!nextRiskAck || (commandChanged && input.riskAcknowledged !== true)) {
         return reply.code(400).send({
           code: 'risk-acknowledgement-required',
           error:
-            'Preset rủi ro cao yêu cầu xác nhận riskAcknowledged: true (và xác nhận lại nếu đổi lệnh/tham số).',
+            'Máy chủ stdio hoặc preset rủi ro cao yêu cầu xác nhận riskAcknowledged: true (và xác nhận lại nếu đổi lệnh/tham số).',
         })
       }
     }

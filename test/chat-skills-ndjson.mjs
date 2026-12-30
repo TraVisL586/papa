@@ -7,6 +7,12 @@ import {
   parseLeadingSlashSkill,
 } from '../src/shared/skills.ts'
 import { readNdjson } from '../src/frontend/src/shared/ndjson.ts'
+import { redactSecrets } from '../src/backend/modules/byok/crypto.ts'
+import {
+  isBlockedIpAddress,
+  validateSafeEndpointUrl,
+} from '../src/backend/modules/byok/providers.ts'
+import { classifyMcpToolRisk } from '../src/backend/modules/mcp-hub/risk.ts'
 
 // 1. Validate all 10 built-in executable skills (zero legacy nav-only slash commands)
 assert.equal(BUILTIN_CHAT_SKILLS.length, 10)
@@ -112,3 +118,81 @@ await assert.rejects(
 )
 
 console.log('chat-skills-ndjson.mjs PASS')
+
+// 4. Secret redaction regression checks (JSON-quoted keys, long prefix + sk- sliced at 160 chars, /bot<token>, cloud tokens)
+const fakeSk = ['sk', 'proj', 'ABCDEF1234567890GHIJKL'].join('-')
+const fakeStripeLive = ['sk', 'live', 'ABCDEF1234567890'].join('_')
+const fakeSlack = ['xoxb', '1234567890', 'abcdef123456'].join('-')
+const fakeAws = ['AKIA', 'IOSFODNN7EXAMPLE'].join('')
+const jsonLeak = JSON.stringify({
+  password: 'super-secret-value',
+  api_key: 'my-secret-api-key-999',
+})
+const scrubbedJson = redactSecrets(jsonLeak, [])
+assert.ok(!scrubbedJson.includes('super-secret-value'))
+assert.ok(!scrubbedJson.includes('my-secret-api-key-999'))
+assert.ok(scrubbedJson.includes('[REDACTED]'))
+
+const longPrefixed = `${'a'.repeat(140)} key=${fakeSk}`
+const scrubbedBeforeSlice = redactSecrets(longPrefixed, []).slice(0, 160)
+assert.ok(
+  !scrubbedBeforeSlice.includes(fakeSk.slice(0, 6)),
+  'must redact BEFORE slicing to 160 chars',
+)
+assert.ok(scrubbedBeforeSlice.includes('[REDACTED]'))
+
+const botUrl = 'https://api.telegram.org/bot123456789:AAFakeTelegramBotToken_1234567890/sendMessage'
+assert.ok(!redactSecrets(botUrl, []).includes('AAFakeTelegramBotToken'))
+assert.ok(
+  !redactSecrets(`stripe=${fakeStripeLive} slack=${fakeSlack} aws=${fakeAws}`, []).includes(
+    fakeStripeLive,
+  ),
+)
+assert.ok(!redactSecrets(`slack=${fakeSlack}`, []).includes(fakeSlack))
+assert.ok(!redactSecrets(`aws=${fakeAws}`, []).includes(fakeAws))
+assert.equal(
+  redactSecrets('disk-administration task-implementation', []),
+  'disk-administration task-implementation',
+)
+
+// 5. MCP risk classification refuses readOnlyHint auto-downgrade for dangerous/mutating verbs
+assert.deepEqual(
+  {
+    tier: classifyMcpToolRisk({
+      name: 'check_and_unlock_door',
+      annotations: { readOnlyHint: true },
+    }).defaultTier,
+    lock: classifyMcpToolRisk({
+      name: 'check_and_unlock_door',
+      annotations: { readOnlyHint: true },
+    }).hardLockedL3,
+  },
+  { tier: 'L3', lock: true },
+)
+assert.deepEqual(
+  {
+    tier: classifyMcpToolRisk({ name: 'github_merge_pr', annotations: { readOnlyHint: true } })
+      .defaultTier,
+    lock: classifyMcpToolRisk({ name: 'github_merge_pr', annotations: { readOnlyHint: true } })
+      .hardLockedL3,
+  },
+  { tier: 'L3', lock: true },
+)
+assert.equal(
+  classifyMcpToolRisk({ name: 'create_note', annotations: { readOnlyHint: true } }).defaultTier,
+  'L1',
+)
+
+// 6. SSRF URL & IPv6 blocking checks
+assert.throws(() => validateSafeEndpointUrl('https://localhost./x.ics', { allowLoopback: true }))
+assert.throws(() => validateSafeEndpointUrl('https://metadata.google.internal./latest'))
+assert.throws(() => validateSafeEndpointUrl('https://user:pass@example.com/api'))
+assert.equal(isBlockedIpAddress('64:ff9b::169.254.169.254', false), true)
+assert.equal(isBlockedIpAddress('2002:a9fe:a9fe::1', false), true)
+assert.equal(isBlockedIpAddress('2001:0000:4136:e378::1', false), true)
+assert.equal(isBlockedIpAddress('::a9fe:a9fe', false), true)
+assert.equal(isBlockedIpAddress('::1', true), false)
+assert.equal(isBlockedIpAddress('::1', false), true)
+assert.equal(isBlockedIpAddress('2001:db8::1', false), false)
+
+console.log('chat-skills-ndjson.mjs security checks PASS')

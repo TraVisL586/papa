@@ -248,6 +248,22 @@ async function wipeSandboxOwnerData(client: PoolClient, ownerId: string) {
         ownerId,
       ])
     }
+    for (const [table, column] of [
+      ['agent_conversation_summaries', 'recipient'],
+      ['agent_adaptive_preferences', 'owner_id'],
+      ['agent_adaptive_evidence', 'owner_id'],
+      ['agent_private_skills', 'owner_id'],
+      ['appointment_preferences', 'recipient'],
+    ] as const) {
+      const {
+        rows: [present],
+      } = await client.query<{ ok: boolean }>(
+        `SELECT to_regclass('public.${table}') IS NOT NULL AS ok`,
+      )
+      if (present?.ok) {
+        await client.query(`DELETE FROM ${table} WHERE ${column} = $1::uuid`, [ownerId])
+      }
+    }
     await client.query(
       'UPDATE app_accounts SET ai_memory_enabled = true WHERE id = $1::uuid AND email = $2',
       [ownerId, DEMO_ACCOUNT_EMAIL],
@@ -521,7 +537,13 @@ async function seedExpenseBudgetGuard(client: PoolClient, ownerId: string) {
       signalType: 'expense.budget_threshold',
       severity: 'attention',
       dedupeKey: `demo:budget:${Date.now()}`,
-      payload: { monthKey, expenseVnd: 4_400_000, budgetLimitVnd: 5_000_000, utilizationPct: 88 },
+      payload: {
+        monthKey,
+        expenseVnd: 4_400_000,
+        budgetLimitVnd: 5_000_000,
+        utilizationPct: 88,
+        sourceLabel: 'Mô phỏng',
+      },
     },
     { skipEnqueue: true },
   )
@@ -534,7 +556,12 @@ async function seedExpenseBudgetGuard(client: PoolClient, ownerId: string) {
       signalType: 'bill.due_soon',
       severity: 'attention',
       dedupeKey: `demo:bill:${Date.now()}`,
-      payload: { label: 'Internet & Điện phòng trọ', amountVnd: 480_000, dueDate: billDue },
+      payload: {
+        label: 'Internet & Điện phòng trọ',
+        amountVnd: 480_000,
+        dueDate: billDue,
+        sourceLabel: 'Mô phỏng',
+      },
     },
     { skipEnqueue: true },
   )
@@ -619,6 +646,7 @@ async function seedMcpHitlSafety(client: PoolClient, ownerId: string) {
         bufferMinutes: 15,
         previousBufferMinutes: 10,
         externalCalendarWriteRequired: true,
+        sourceLabel: 'Mô phỏng',
       },
     },
     { skipEnqueue: true },
@@ -668,17 +696,11 @@ async function seedMcpHitlSafety(client: PoolClient, ownerId: string) {
           excerpt: 'Dự báo mưa 85%',
         },
       ],
-      epistemicGaps: ['Chưa kết nối GitHub MCP nên chưa xác minh trạng thái CI của PR #14.'],
-      connectorHint: {
-        presetId: 'github',
-        label: 'GitHub MCP',
-        reason: 'Kết nối để PAPA kiểm tra PR & CI tự động trước giờ họp nhóm.',
-        targetRoute: '/ket-noi',
-      },
+      epistemicGaps: ['Chưa kết nối Zalo MCP cục bộ — bản nháp chỉ để bạn sao chép/xác nhận.'],
       microActions: [
         { kind: 'approve', label: 'Xác nhận trực tiếp (L3)' },
         { kind: 'snooze', label: 'Hoãn 2h', payload: { minutes: 120 } },
-        { kind: 'connect', label: 'Kết nối GitHub', payload: { presetId: 'github' } },
+        { kind: 'discuss', label: 'Trao đổi' },
       ],
     },
   })
@@ -699,7 +721,10 @@ async function seedAdaptiveWatcherMemory(client: PoolClient, ownerId: string) {
       signalType: 'memory.preference_updated',
       severity: 'attention',
       dedupeKey: `demo:memory:${Date.now()}`,
-      payload: { preferenceValue: 'Ưu tiên học buổi sáng 08:00–11:00, nhắc trước deadline 48h' },
+      payload: {
+        preferenceValue: 'Ưu tiên học buổi sáng 08:00–11:00, nhắc trước deadline 48h',
+        sourceLabel: 'Mô phỏng',
+      },
     },
     { skipEnqueue: true },
   )
@@ -1002,7 +1027,7 @@ async function seedV3Showcase(client: PoolClient, ownerId: string) {
       microActions: [
         { kind: 'approve', label: 'Xác nhận trực tiếp (L3)' },
         { kind: 'snooze', label: 'Hoãn 2h', payload: { minutes: 120 } },
-        { kind: 'connect', label: 'Kết nối GitHub', payload: { presetId: 'github' } },
+        { kind: 'discuss', label: 'Trao đổi' },
       ],
     },
   })
@@ -1104,8 +1129,31 @@ export function registerDemoModule(app: FastifyInstance, options: RegisterDemoOp
     }
   })
 
+  const demoLoginBuckets = new Map<string, { count: number; resetAt: number }>()
+  const DEMO_LOGIN_WINDOW_MS = 60_000
+  const DEMO_LOGIN_MAX_PER_WINDOW = 20
+
   app.post('/api/demo/login', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
+    if (process.env.NODE_ENV !== 'test') {
+      const nowMs = Date.now()
+      if (demoLoginBuckets.size > 512) {
+        for (const [k, v] of demoLoginBuckets.entries()) {
+          if (nowMs >= v.resetAt) demoLoginBuckets.delete(k)
+        }
+      }
+      const ip = request.ip || 'unknown'
+      const current = demoLoginBuckets.get(ip)
+      if (!current || nowMs >= current.resetAt) {
+        demoLoginBuckets.set(ip, { count: 1, resetAt: nowMs + DEMO_LOGIN_WINDOW_MS })
+      } else if (current.count >= DEMO_LOGIN_MAX_PER_WINDOW) {
+        return reply
+          .code(429)
+          .send({ code: 'rate-limited', error: 'Quá nhiều lượt đăng nhập demo. Thử lại sau.' })
+      } else {
+        current.count += 1
+      }
+    }
     if (!pool) return reply.code(503).send({ code: 'demo-unavailable' })
     const account = await ensureDemoAccount(pool)
     let sandboxOwnerId = account.id

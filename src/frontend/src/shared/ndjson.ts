@@ -6,7 +6,6 @@ export async function readNdjson<T>(
   if (!reader) throw new Error('Response body is unavailable')
   const decoder = new TextDecoder()
   let remainder = ''
-  let result: T | undefined
   let finished = false
   try {
     for (;;) {
@@ -24,11 +23,10 @@ export async function readNdjson<T>(
           throw new Error('Dữ liệu luồng phản hồi không hợp lệ.')
         }
         const next = onEvent(parsed)
-        if (next !== undefined && result === undefined) result = next
+        if (next !== undefined) return next
       }
       if (done) {
         finished = true
-        if (result !== undefined) return result
         throw new Error('Stream ended before the result')
       }
     }

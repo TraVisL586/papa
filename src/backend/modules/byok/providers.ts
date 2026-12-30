@@ -139,28 +139,84 @@ function parseIpv4Bytes(ip: string): number[] | null {
   return bytes
 }
 
+function expandIpv6Groups(rawIp: string): number[] | null {
+  let ip = rawIp.toLowerCase().replace(/^\[|\]$/g, '')
+  const zoneIdx = ip.indexOf('%')
+  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx)
+  if (!ip.includes(':')) return null
+
+  const v4TailMatch = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(ip)
+  let tailGroups: number[] = []
+  if (v4TailMatch) {
+    const v4Bytes = parseIpv4Bytes(v4TailMatch[2])
+    if (!v4Bytes) return null
+    tailGroups = [(v4Bytes[0] << 8) | v4Bytes[1], (v4Bytes[2] << 8) | v4Bytes[3]]
+    ip = v4TailMatch[1].replace(/:$/, '')
+    if (v4TailMatch[1].endsWith('::')) ip = `${v4TailMatch[1]}`
+  }
+
+  const parts = ip.split('::')
+  if (parts.length > 2) return null
+  const left = parts[0] ? parts[0].split(':').filter(Boolean) : []
+  const right = parts.length === 2 && parts[1] ? parts[1].split(':').filter(Boolean) : []
+
+  const parseGroup = (g: string): number | null => {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null
+    return parseInt(g, 16)
+  }
+
+  const leftNums: number[] = []
+  for (const g of left) {
+    const n = parseGroup(g)
+    if (n === null) return null
+    leftNums.push(n)
+  }
+  const rightNums: number[] = []
+  for (const g of right) {
+    const n = parseGroup(g)
+    if (n === null) return null
+    rightNums.push(n)
+  }
+
+  if (parts.length === 1) {
+    const all = [...leftNums, ...tailGroups]
+    return all.length === 8 ? all : null
+  }
+  const missing = 8 - leftNums.length - rightNums.length - tailGroups.length
+  if (missing < 0) return null
+  return [...leftNums, ...new Array<number>(missing).fill(0), ...rightNums, ...tailGroups]
+}
+
 function expandIpv6MappedIpv4(ip: string): string | null {
-  const lower = ip.toLowerCase()
-  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
-  if (dotted) return dotted[1]
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower)
-  if (hex) {
-    const hi = parseInt(hex[1], 16)
-    const lo = parseInt(hex[2], 16)
-    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`
+  const groups = expandIpv6Groups(ip)
+  if (!groups) return null
+  if (
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0xffff
+  ) {
+    return `${(groups[6] >> 8) & 0xff}.${groups[6] & 0xff}.${(groups[7] >> 8) & 0xff}.${groups[7] & 0xff}`
   }
   return null
 }
 
 function isLoopbackIpOrHost(rawHost: string): boolean {
-  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '')
+  const host = rawHost
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '')
   if (host === 'localhost' || host === '::1') return true
+  const groups = expandIpv6Groups(host)
+  if (groups && groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true
   const mapped = expandIpv6MappedIpv4(host)
   const ipv4 = parseIpv4Bytes(mapped ?? host)
   return Boolean(ipv4 && ipv4[0] === 127)
 }
 
-function isBlockedIpAddress(rawIp: string, allowLoopback: boolean): boolean {
+export function isBlockedIpAddress(rawIp: string, allowLoopback: boolean): boolean {
   const host = rawIp.toLowerCase().replace(/^\[|\]$/g, '')
   const mapped = expandIpv6MappedIpv4(host)
   const candidate = mapped ?? host
@@ -184,11 +240,20 @@ function isBlockedIpAddress(rawIp: string, allowLoopback: boolean): boolean {
   }
 
   if (family === 6) {
-    if (host === '::') return true
-    if (host === '::1') return !allowLoopback
-    if (/^f[cd][0-9a-f]{2}:/.test(host) || /^f[cd][0-9a-f]{2}$/.test(host)) return true // fc00::/7 ULA
-    if (/^fe[89ab][0-9a-f]:/.test(host)) return true // fe80::/10 link-local
-    if (/^ff[0-9a-f]{2}:/.test(host)) return true // multicast
+    const groups = expandIpv6Groups(host)
+    if (!groups) return true
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups
+    const firstSixZero = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0
+    if (firstSixZero && g6 === 0 && g7 === 0) return true // ::
+    if (firstSixZero && g6 === 0 && g7 === 1) return !allowLoopback // ::1
+    if (firstSixZero) return true // IPv4-compatible IPv6 (::a.b.c.d / ::xxxx:xxxx)
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true // NAT64 64:ff9b::/96
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) return true // Local-use NAT64 64:ff9b:1::/48
+    if (g0 === 0x2002) return true // 6to4 2002::/16
+    if (g0 === 0x2001 && g1 === 0x0000) return true // Teredo 2001:0000::/32
+    if ((g0 & 0xfe00) === 0xfc00) return true // fc00::/7 ULA
+    if ((g0 & 0xffc0) === 0xfe80) return true // fe80::/10 link-local
+    if ((g0 & 0xff00) === 0xff00) return true // ff00::/8 multicast
     return false
   }
 
@@ -210,8 +275,23 @@ export function validateSafeEndpointUrl(
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new ByokError(400, 'invalid-url', 'Chỉ hỗ trợ giao thức http:// hoặc https://.')
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  if (BLOCKED_HOSTS.has(host) || host.endsWith('.internal') || host.endsWith('.local')) {
+  if (parsed.username || parsed.password) {
+    throw new ByokError(
+      400,
+      'url-credentials-blocked',
+      'URL endpoint không được chứa thông tin đăng nhập nhúng.',
+    )
+  }
+  const rawHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const host = rawHost.replace(/\.+$/, '')
+  if (rawHost !== host) {
+    throw new ByokError(
+      400,
+      'ssrf-blocked',
+      'Tên miền có dấu chấm ở cuối bị chặn để đảm bảo an toàn.',
+    )
+  }
+  if (!host || BLOCKED_HOSTS.has(host) || host.endsWith('.internal') || host.endsWith('.local')) {
     if (!(host.endsWith('.local') && allowLoopback)) {
       throw new ByokError(
         400,
@@ -247,7 +327,10 @@ export async function assertSafeResolvedHost(
 ): Promise<void> {
   const allowLoopback = opts.allowLoopback ?? defaultAllowLoopback()
   const parsed = new URL(urlStr)
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const host = parsed.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '')
   if (host === 'localhost') {
     if (!allowLoopback) {
       throw new ByokError(400, 'loopback-blocked', 'Không cho phép gọi loopback.')
@@ -275,6 +358,8 @@ export async function assertSafeResolvedHost(
   }
 }
 
+const SENSITIVE_REDIRECT_HEADERS = ['authorization', 'x-api-key', 'api-key', 'cookie'] as const
+
 export async function safeFetch(
   rawUrl: string,
   init: RequestInit = {},
@@ -282,16 +367,26 @@ export async function safeFetch(
 ): Promise<Response> {
   const maxRedirects = opts.maxRedirects ?? 3
   let currentUrl = validateSafeEndpointUrl(rawUrl, opts)
+  let currentInit: RequestInit = init
+  let currentOrigin = new URL(currentUrl).origin
   for (let hop = 0; hop <= maxRedirects; hop++) {
     await assertSafeResolvedHost(currentUrl, opts)
-    const response = await fetch(currentUrl, { ...init, redirect: 'manual' })
+    const response = await fetch(currentUrl, { ...currentInit, redirect: 'manual' })
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location')
       await response.body?.cancel()
       if (!location || hop === maxRedirects) {
         throw new ByokError(400, 'redirect-blocked', 'Quá nhiều chuyển hướng hoặc thiếu Location.')
       }
-      currentUrl = validateSafeEndpointUrl(new URL(location, currentUrl).toString(), opts)
+      const nextUrl = validateSafeEndpointUrl(new URL(location, currentUrl).toString(), opts)
+      const nextOrigin = new URL(nextUrl).origin
+      if (nextOrigin !== currentOrigin && currentInit.headers) {
+        const sanitizedHeaders = new Headers(currentInit.headers)
+        for (const h of SENSITIVE_REDIRECT_HEADERS) sanitizedHeaders.delete(h)
+        currentInit = { ...currentInit, headers: sanitizedHeaders }
+      }
+      currentUrl = nextUrl
+      currentOrigin = nextOrigin
       continue
     }
     return response
@@ -527,10 +622,12 @@ export type ResolvedModel = {
   provider: string
   modelId: string
   source: 'byok' | 'env'
+  secretValues?: string[]
   fallback?: {
     model: LanguageModel
     provider: string
     modelId: string
+    secretValues?: string[]
   }
 }
 
@@ -566,6 +663,7 @@ export async function resolveModelForOwner(
       row: ByokProviderRow
       model: LanguageModel
       modelId: string
+      apiKey: string | null
     } | null = null
     for (const candidate of candidates) {
       try {
@@ -585,7 +683,7 @@ export async function resolveModelForOwner(
           },
           { reasoningEnabled: opts.reasoningEnabled },
         )
-        resolvedPrimary = { row: candidate, model, modelId }
+        resolvedPrimary = { row: candidate, model, modelId, apiKey }
         break
       } catch {
         continue
@@ -623,6 +721,7 @@ export async function resolveModelForOwner(
             ),
             provider: fallbackRow.provider,
             modelId: fbModelId,
+            secretValues: fbKey ? [fbKey] : [],
           }
         } catch {
           fallback = undefined
@@ -634,6 +733,7 @@ export async function resolveModelForOwner(
         provider: primary.provider,
         modelId: resolvedPrimary.modelId,
         source: 'byok',
+        secretValues: resolvedPrimary.apiKey ? [resolvedPrimary.apiKey] : [],
         ...(fallback ? { fallback } : {}),
       }
     }
@@ -654,6 +754,38 @@ export async function resolveModelForOwner(
     'byok-required',
     'Chưa có API key AI nào được cấu hình. Hãy mở Kết nối → BYOK để thêm key Gemini, OpenAI, Anthropic, OpenRouter hoặc Ollama.',
   )
+}
+
+export async function listOwnerAllApiKeys(
+  pool: Pool | null | undefined,
+  ownerId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string[]> {
+  if (!pool) return []
+  try {
+    const { rows } = await pool.query<{ id: string; api_key_ciphertext: string }>(
+      `SELECT id, api_key_ciphertext
+       FROM owner_ai_providers
+       WHERE owner_id = $1 AND api_key_ciphertext IS NOT NULL
+       ORDER BY is_primary DESC, is_fallback DESC, updated_at DESC
+       LIMIT 10`,
+      [ownerId],
+    )
+    const keys: string[] = []
+    for (const row of rows) {
+      try {
+        const key = unsealOwnerSecret(ownerId, `byok:${row.id}`, row.api_key_ciphertext, env).trim()
+        if (key && !keys.includes(key)) keys.push(key)
+      } catch {
+        // Ignore entries that fail to unseal under the active encryption key.
+      }
+    }
+    return keys
+  } catch (err) {
+    const pgCode = (err as { code?: string })?.code
+    if (pgCode === '42P01') return []
+    throw err
+  }
 }
 
 export async function listOwnerGoogleApiKeys(

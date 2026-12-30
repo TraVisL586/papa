@@ -173,6 +173,13 @@ export function GoalsBar({
       window.dispatchEvent(new Event('papa:goals-refresh'))
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       await load()
+    } catch (error) {
+      pushToast({
+        title: 'Chưa cập nhật được trạng thái mục tiêu',
+        detail: error instanceof Error ? error.message : 'Vui lòng thử lại.',
+        tone: 'danger',
+        durationMs: 4200,
+      })
     } finally {
       setBusyId(null)
     }
@@ -194,6 +201,13 @@ export function GoalsBar({
       window.dispatchEvent(new Event('papa:goals-refresh'))
       window.dispatchEvent(new Event('papa:briefing-refresh'))
       await load()
+    } catch (error) {
+      pushToast({
+        title: 'Chưa xóa được mục tiêu',
+        detail: error instanceof Error ? error.message : 'Vui lòng thử lại.',
+        tone: 'danger',
+        durationMs: 4200,
+      })
     } finally {
       setBusyId(null)
     }
@@ -233,27 +247,27 @@ export function GoalsBar({
             const badge = goalBadge(goal)
             const selected = selectedId === goal.id
             return (
-              <button
-                key={goal.id}
-                type="button"
-                role="listitem"
-                className="goal-pill"
-                data-selected={selected ? 'true' : undefined}
-                aria-expanded={selected}
-                onClick={() => {
-                  setCreating(false)
-                  setSelectedId((prev) => (prev === goal.id ? null : goal.id))
-                }}
-              >
-                <span>{goal.title}</span>
-                <span
-                  className="goal-wait-badge"
-                  data-waiting={badge.waiting ? 'true' : undefined}
-                  data-acting={badge.acting ? 'true' : undefined}
+              <div key={goal.id} role="listitem" className="goal-pill-item">
+                <button
+                  type="button"
+                  className="goal-pill"
+                  data-selected={selected ? 'true' : undefined}
+                  aria-expanded={selected}
+                  onClick={() => {
+                    setCreating(false)
+                    setSelectedId((prev) => (prev === goal.id ? null : goal.id))
+                  }}
                 >
-                  {badge.label}
-                </span>
-              </button>
+                  <span>{goal.title}</span>
+                  <span
+                    className="goal-wait-badge"
+                    data-waiting={badge.waiting ? 'true' : undefined}
+                    data-acting={badge.acting ? 'true' : undefined}
+                  >
+                    {badge.label}
+                  </span>
+                </button>
+              </div>
             )
           })}
         </div>
@@ -318,6 +332,7 @@ export function GoalsBar({
                     key={src}
                     type="button"
                     className="papa-model-chip"
+                    aria-pressed={active}
                     data-recommended={active ? 'true' : undefined}
                     onClick={() => toggleSource(src)}
                   >

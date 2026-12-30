@@ -7,7 +7,7 @@
   "scope": "/",
   "display": "standalone",
   "theme_color": "#0E6B52",
-  "background_color": "#F7F5F0",
+  "background_color": "#faf9f6",
   "description": "PAPA — Trợ lý AI chủ động đa miền cho lịch trình, học tập, chi tiêu và kết nối MCP",
   "icons": [
     { "src": "/icons/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

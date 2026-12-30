@@ -31,8 +31,6 @@ import {
 } from './attention-gate.ts'
 import { emitLifeSignal, isUuid, notifyOwnerEvent, type DbQueryable } from './signal-bus.ts'
 
-const inFlightMcpActions = new Set<string>()
-
 function isMcpActionClass(actionClass: string): boolean {
   return (
     actionClass === 'mcp_l1_action' ||
@@ -611,10 +609,25 @@ async function applyActionSideEffect(
 
   if (row.action_class === 'appointment_rain_buffer') {
     const caseId = typeof payload.caseId === 'string' ? payload.caseId : null
-    const bufferMinutes =
-      typeof payload.bufferMinutes === 'number' && Number.isFinite(payload.bufferMinutes)
-        ? payload.bufferMinutes
-        : 15
+    const hasClientBuffer =
+      overridePayload !== undefined && Object.hasOwn(overridePayload, 'bufferMinutes')
+    const rawBuffer = payload.bufferMinutes
+    let bufferMinutes = 15
+    if (hasClientBuffer || (rawBuffer !== undefined && rawBuffer !== null)) {
+      if (
+        typeof rawBuffer !== 'number' ||
+        !Number.isInteger(rawBuffer) ||
+        rawBuffer < 5 ||
+        rawBuffer > 180
+      ) {
+        throw new AutonomyError(
+          400,
+          'invalid-buffer-minutes',
+          'Số phút đệm phải là số nguyên từ 5 đến 180.',
+        )
+      }
+      bufferMinutes = rawBuffer
+    }
     if (isUuid(caseId)) {
       const {
         rows: [existing],
@@ -978,7 +991,8 @@ export async function approveAction(
   id: string,
   opts: { edited?: boolean; payload?: Record<string, unknown>; confirm?: boolean } = {},
 ): Promise<{ action: ActionLedgerItem; idempotent: boolean; promotionOffered: boolean }> {
-  // Phase 1: check whether this is an MCP/OS action so external I/O never runs inside a DB FOR UPDATE transaction.
+  // Phase 1: lock row, re-check MCP disabled policy, and atomically claim status='executing'
+  // so external MCP/OS I/O never runs inside a DB lock or executes concurrently across replicas.
   const precheck = await transaction(pool, async (client: PoolClient) => {
     const {
       rows: [row],
@@ -987,7 +1001,8 @@ export async function approveAction(
          why_now, source_label, target_route, forward_payload, undo_payload, undo_expires_at,
          executed_at, undone_at, created_at, updated_at
        FROM proactive_action_ledger
-       WHERE id = $1::uuid AND owner_id = $2`,
+       WHERE id = $1::uuid AND owner_id = $2
+       FOR UPDATE`,
       [id, ownerId],
     )
     if (!row) {
@@ -995,6 +1010,13 @@ export async function approveAction(
     }
     if (row.status === 'applied') {
       return { done: true as const, action: mapActionRow(row) }
+    }
+    if (row.status === 'executing') {
+      throw new AutonomyError(
+        409,
+        'action-in-flight',
+        'Hành động MCP này đang được thực thi, vui lòng chờ hoàn tất.',
+      )
     }
     if (row.status !== 'prepared') {
       throw new AutonomyError(
@@ -1023,11 +1045,38 @@ export async function approveAction(
       !Array.isArray(authoritative.arguments)
         ? (authoritative.arguments as Record<string, unknown>)
         : {}
-    if (!serverId || !toolName) {
+    if (!serverId || !isUuid(serverId) || !toolName) {
       throw new AutonomyError(
         400,
         'mcp-payload-incomplete',
         'Đề xuất công cụ MCP thiếu serverId hoặc toolName.',
+      )
+    }
+    const {
+      rows: [policyRow],
+    } = await client.query<{ mode: string }>(
+      `SELECT mode FROM mcp_tool_policies
+       WHERE owner_id = $1 AND server_id = $2::uuid AND tool_name = $3`,
+      [ownerId, serverId, toolName],
+    )
+    if (policyRow?.mode === 'disabled') {
+      throw new AutonomyError(
+        403,
+        'mcp-tool-disabled',
+        `Công cụ MCP "${toolName}" đã bị tắt theo chính sách người dùng.`,
+      )
+    }
+    const claimed = await client.query(
+      `UPDATE proactive_action_ledger
+       SET status = 'executing', updated_at = now()
+       WHERE id = $1::uuid AND owner_id = $2 AND status = 'prepared'`,
+      [id, ownerId],
+    )
+    if (claimed.rowCount !== 1) {
+      throw new AutonomyError(
+        409,
+        'action-in-flight',
+        'Hành động MCP này đang được thực thi, vui lòng chờ hoàn tất.',
       )
     }
     return {
@@ -1049,15 +1098,6 @@ export async function approveAction(
 
   let mcpUndoPayload: Record<string, unknown> | null = null
   if (precheck.isMcp) {
-    const flightKey = `${ownerId}:${id}`
-    if (inFlightMcpActions.has(flightKey)) {
-      throw new AutonomyError(
-        409,
-        'action-in-flight',
-        'Hành động MCP này đang được thực thi, vui lòng chờ hoàn tất.',
-      )
-    }
-    inFlightMcpActions.add(flightKey)
     try {
       const execution = await executeMcpTool(
         pool,
@@ -1082,12 +1122,21 @@ export async function approveAction(
         executionResult: execution.content,
         appliedAt: new Date().toISOString(),
       }
-    } finally {
-      inFlightMcpActions.delete(flightKey)
+    } catch (err) {
+      await pool
+        .query(
+          `UPDATE proactive_action_ledger
+           SET status = 'prepared', updated_at = now()
+           WHERE id = $1::uuid AND owner_id = $2 AND status = 'executing'`,
+          [id, ownerId],
+        )
+        .catch(() => {})
+      throw err
     }
   }
 
   return transaction(pool, async (client: PoolClient) => {
+    const expectedStatus = precheck.isMcp ? 'executing' : 'prepared'
     const {
       rows: [row],
     } = await client.query<ActionLedgerRow>(
@@ -1095,21 +1144,38 @@ export async function approveAction(
          why_now, source_label, target_route, forward_payload, undo_payload, undo_expires_at,
          executed_at, undone_at, created_at, updated_at
        FROM proactive_action_ledger
-       WHERE id = $1::uuid AND owner_id = $2
+       WHERE id = $1::uuid AND owner_id = $2 AND status = $3
        FOR UPDATE`,
-      [id, ownerId],
+      [id, ownerId, expectedStatus],
     )
     if (!row) {
-      throw new AutonomyError(404, 'action-not-found', 'Không tìm thấy đề xuất hành động.')
-    }
-    if (row.status === 'applied') {
-      return { action: mapActionRow(row), idempotent: true, promotionOffered: false }
-    }
-    if (row.status !== 'prepared') {
+      const {
+        rows: [current],
+      } = await client.query<ActionLedgerRow>(
+        `SELECT id, owner_id, signal_id, action_class, tier, status, risk_level, title, summary,
+           why_now, source_label, target_route, forward_payload, undo_payload, undo_expires_at,
+           executed_at, undone_at, created_at, updated_at
+         FROM proactive_action_ledger
+         WHERE id = $1::uuid AND owner_id = $2`,
+        [id, ownerId],
+      )
+      if (!current) {
+        throw new AutonomyError(404, 'action-not-found', 'Không tìm thấy đề xuất hành động.')
+      }
+      if (current.status === 'applied') {
+        return { action: mapActionRow(current), idempotent: true, promotionOffered: false }
+      }
+      if (current.status === 'executing') {
+        throw new AutonomyError(
+          409,
+          'action-in-flight',
+          'Hành động MCP này đang được thực thi, vui lòng chờ hoàn tất.',
+        )
+      }
       throw new AutonomyError(
         409,
         'action-not-prepared',
-        `Hành động đang ở trạng thái "${row.status}" nên không thể duyệt.`,
+        `Hành động đang ở trạng thái "${current.status}" nên không thể duyệt.`,
       )
     }
 
@@ -1135,12 +1201,19 @@ export async function approveAction(
            undo_expires_at = $4,
            executed_at = now(),
            updated_at = now()
-       WHERE id = $1::uuid AND owner_id = $2
+       WHERE id = $1::uuid AND owner_id = $2 AND status = $5
        RETURNING id, owner_id, signal_id, action_class, tier, status, risk_level, title, summary,
          why_now, source_label, target_route, forward_payload, undo_payload, undo_expires_at,
          executed_at, undone_at, created_at, updated_at`,
-      [id, ownerId, isL3 ? null : JSON.stringify(undoPayload), undoExpiresAt],
+      [id, ownerId, isL3 ? null : JSON.stringify(undoPayload), undoExpiresAt, expectedStatus],
     )
+    if (!updated) {
+      throw new AutonomyError(
+        409,
+        'action-state-conflict',
+        'Trạng thái hành động đã thay đổi, vui lòng thử lại.',
+      )
+    }
 
     const promotionOffered = await recordApprovalForEarnedAutonomy(
       client,

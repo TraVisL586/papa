@@ -6,11 +6,13 @@ import { transaction } from '../../platform/transaction.mjs'
 import { emitLifeSignal } from './signal-bus.ts'
 
 // Deterministic privacy redaction patterns for OTP codes, auth tokens, and API secrets.
+const JSON_SECRET_TOKEN_RE =
+  /("(?:token|secret|password|apikey|api_key|passcode|authorization)"\s*:\s*")([^"]{4,})(")/gi
 const SECRET_TOKEN_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9._-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{8,}:[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
+  /(?:(?<![A-Za-z0-9])(?:sk-(?:proj-|or-v1-|ant-)?[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AQ\.[A-Za-z0-9._-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|\d{8,}:[A-Za-z0-9_-]{30,})|\b(?:Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key|passcode|authorization)\s*[:=]\s*(?!"\[REDACTED(?:_SECRET)?\]")[^\s,;]{6,}))/gi
 export const OTP_CONTEXT_RE =
-  /((?:otp|mã\s*xác\s*(?:nhận|thực)|mã\s*bảo\s*mật|mã\s*đăng\s*nhập|mật\s*khẩu\s*tạm|code|passcode|pin|verification\s*code|2fa)[^\d]{0,16})(\d{4,8})\b/gi
-const STANDALONE_6DIGIT_RE = /\b(\d{6})\b/g
+  /((?:otp|mã\s*xác\s*(?:nhận|thực)|mã\s*bảo\s*mật|mã\s*đăng\s*nhập|mật\s*khẩu\s*tạm|code|passcode|pin|verification\s*code|2fa)[^\d]{0,16})(\d{3}\s\d{3}|\d{4,8})\b/gi
+const STANDALONE_6DIGIT_RE = /\b(?:\d{6}|\d{3}\s\d{3})\b/g
 
 export function redactSensitiveNotificationText(input: string): {
   text: string
@@ -18,6 +20,19 @@ export function redactSensitiveNotificationText(input: string): {
 } {
   let count = 0
   let out = input
+
+  out = out.replace(/\/bot[^/\s]+/gi, () => {
+    count += 1
+    return '/bot[REDACTED_SECRET]'
+  })
+
+  out = out.replace(
+    JSON_SECRET_TOKEN_RE,
+    (_match, prefix: string, _val: string, suffix: string) => {
+      count += 1
+      return `${prefix}[REDACTED_SECRET]${suffix}`
+    },
+  )
 
   out = out.replace(SECRET_TOKEN_RE, () => {
     count += 1

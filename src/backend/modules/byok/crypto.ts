@@ -51,8 +51,11 @@ export function maskSecret(raw: string | null | undefined): string | null {
   return `••••${trimmed.slice(-4)}`
 }
 
+const JSON_SECRET_PATTERN =
+  /("(?:token|secret|password|apikey|api_key|passcode|authorization)"\s*:\s*")([^"]{4,})(")/gi
+
 const SECRET_PATTERN =
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9._-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{8,}:[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
+  /(?:(?<![A-Za-z0-9])(?:sk-(?:proj-|or-v1-|ant-)?[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AQ\.[A-Za-z0-9._-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|\d{8,}:[A-Za-z0-9_-]{30,})|\b(?:Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key|passcode|authorization)\s*[:=]\s*(?!"\[REDACTED(?:_SECRET)?\]")[^\s,;]{6,}))/gi
 
 export function redactSecrets(
   text: string,
@@ -69,5 +72,8 @@ export function redactSecrets(
       }
     }
   }
-  return out.replace(/\/bot[^/\s]+/gi, '/bot[REDACTED]').replace(SECRET_PATTERN, '[REDACTED]')
+  return out
+    .replace(/\/bot[^/\s]+/gi, '/bot[REDACTED]')
+    .replace(JSON_SECRET_PATTERN, '$1[REDACTED]$3')
+    .replace(SECRET_PATTERN, '[REDACTED]')
 }

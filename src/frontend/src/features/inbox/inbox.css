@@ -141,6 +141,7 @@
 
 .inbox-thread-top time {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.72rem;
   color: var(--ink-muted);
   white-space: nowrap;
@@ -299,7 +300,7 @@
 .live-notice {
   position: fixed;
   z-index: 1000;
-  top: max(72px, env(safe-area-inset-top));
+  top: max(96px, env(safe-area-inset-top));
   right: 16px;
   width: min(24rem, calc(100% - 32px));
   display: flex;
@@ -361,7 +362,7 @@
 
 @media (max-width: 720px) {
   .live-notice {
-    top: max(64px, env(safe-area-inset-top));
+    top: max(56px, env(safe-area-inset-top));
     left: 12px;
     right: 12px;
     width: auto;
