@@ -237,23 +237,22 @@ export function createAuth(options: AuthOptions = {}) {
         const binding = oauthCookies.token(request)
         oauthCookies.set(reply)
 
-        const redirectFailure = (reason: string, mode: 'login' | 'link' = 'login') => {
+        const redirectFailure = (
+          reason: string,
+          mode: 'login' | 'link' = 'login',
+          returnPath?: string,
+        ) => {
           const target =
-            mode === 'link' && pendingReturnPath
-              ? pendingReturnPath
-              : mode === 'link'
-                ? '/ca-nhan'
-                : '/dang-nhap'
+            mode === 'link' && returnPath ? returnPath : mode === 'link' ? '/ca-nhan' : '/dang-nhap'
           return reply.redirect(`${target}?auth_error=${encodeURIComponent(reason)}`)
         }
-        let pendingReturnPath: string | undefined
         if (!enabled || !pool || !origin || !googleOidc) return redirectFailure('failed')
 
         const parsed = googleCallbackQuery.safeParse(request.query)
         if (!parsed.success || !parsed.data.state) return redirectFailure('invalid')
         const pending = await consumeGoogleOAuthState(pool, parsed.data.state, binding)
         if (!pending) return redirectFailure('invalid')
-        pendingReturnPath =
+        const pendingReturnPath =
           pending.mode === 'link'
             ? localReturn(pending.returnTo, origin).split(/[?#]/, 1)[0]
             : undefined
@@ -261,8 +260,9 @@ export function createAuth(options: AuthOptions = {}) {
           return redirectFailure(
             parsed.data.error === 'access_denied' ? 'denied' : 'failed',
             pending.mode,
+            pendingReturnPath,
           )
-        if (!parsed.data.code) return redirectFailure('invalid', pending.mode)
+        if (!parsed.data.code) return redirectFailure('invalid', pending.mode, pendingReturnPath)
 
         const currentSession = await identify(request)
         if (
@@ -271,7 +271,7 @@ export function createAuth(options: AuthOptions = {}) {
             currentSession.id !== pending.sessionId ||
             currentSession.account.id !== pending.accountId)
         ) {
-          return redirectFailure('invalid', 'link')
+          return redirectFailure('invalid', 'link', pendingReturnPath)
         }
 
         let identity
@@ -287,7 +287,7 @@ export function createAuth(options: AuthOptions = {}) {
         } catch (error) {
           const reason = error instanceof GoogleOidcError ? error.reason : 'failed'
           app.log.warn({ reason }, 'Google OAuth callback verification failed')
-          return redirectFailure(reason, pending.mode)
+          return redirectFailure(reason, pending.mode, pendingReturnPath)
         }
 
         const result = await completeGoogleOAuth(pool, {
@@ -299,7 +299,7 @@ export function createAuth(options: AuthOptions = {}) {
           tokenKey: googleOidc.tokenKey,
           oldSession: cookies.token(request),
         })
-        if (!result.ok) return redirectFailure(result.reason, pending.mode)
+        if (!result.ok) return redirectFailure(result.reason, pending.mode, pendingReturnPath)
         cookies.set(reply, result.sessionToken)
         return reply.redirect(localReturn(pending.returnTo, origin))
       }

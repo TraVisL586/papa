@@ -504,7 +504,7 @@ function resolveDateScope(message, events = [], nowMs = Date.now()) {
   for (const { re, dow } of weekdayPatterns) {
     if (dow === 1 && isOrdinalSecond) continue
     if (!re.test(text)) continue
-    let offset = (dow - todayDow + 7) % 7
+    const offset = (dow - todayDow + 7) % 7
     let candidateDate = addVietnamDays(todayKey, offset)
     if (offset === 0) {
       const hasEventToday = events.some(({ event }) => {

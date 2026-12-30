@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import pg from 'pg'
 import { runMigrations } from '../migrations/migrate.mjs'
 import { buildApp } from '../dist/backend/app.js'
-import { L3_HARD_LOCKED_ACTIONS } from '../dist/shared/proactive.js'
+import { DecisionGateStatusSchema, L3_HARD_LOCKED_ACTIONS } from '../dist/shared/proactive.js'
 import {
   redactSecrets,
   sealOwnerSecret,
@@ -16,7 +16,10 @@ import {
   undoAction,
   updatePolicy,
 } from '../dist/backend/modules/proactive/autonomy.js'
-import { ingestOsNotifications } from '../dist/backend/modules/proactive/os-notifications.js'
+import {
+  ingestOsNotifications,
+  redactSensitiveNotificationText,
+} from '../dist/backend/modules/proactive/os-notifications.js'
 import { formatOutboundMessage } from '../dist/backend/modules/proactive/outbound-delivery.js'
 import { processSignal } from '../dist/backend/modules/proactive/ripple-engine.js'
 import {
@@ -40,6 +43,7 @@ import {
 import {
   evaluateChatPreRouter,
   evaluateProactiveDecisionGate,
+  getDecisionGateStatus,
   resetDecisionGateCooldownsForTest,
   sanitizeDecisionInput,
 } from '../dist/backend/modules/proactive/decision-gate.js'
@@ -1739,4 +1743,99 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
     provider: 'google-decisions',
   })
   assert.equal(decFinal.chatUsedToday, 2)
+
+  // 14e. OS notification AQ.* redaction parity + getDecisionGateStatus + HTTP owner isolation
+  const aqRedacted = redactSensitiveNotificationText('Key AQ.Ab8RN6TestSecretKey123456 leaked')
+  assert.ok(aqRedacted.redactedCount >= 1)
+  assert.ok(!aqRedacted.text.includes('AQ.Ab8RN6TestSecretKey123456'))
+  assert.ok(aqRedacted.text.includes('[REDACTED_SECRET]'))
+
+  resetDecisionGateCooldownsForTest()
+  const readyStatus = DecisionGateStatusSchema.parse(
+    await getDecisionGateStatus(pool, gateOwner, { env: gateEnv }),
+  )
+  assert.equal(readyStatus.enabled, true)
+  assert.equal(readyStatus.status, 'ready')
+  assert.equal(readyStatus.configuredKeysCount, 2)
+  assert.equal(readyStatus.activeKeysCount, 2)
+  assert.equal(readyStatus.coolingDownKeysCount, 0)
+  assert.ok(readyStatus.triageCallsToday >= 1)
+  assert.equal(readyStatus.routerCallsToday, 2)
+  assert.equal(
+    readyStatus.totalCallsToday,
+    readyStatus.triageCallsToday + readyStatus.routerCallsToday,
+  )
+  assert.ok(readyStatus.inputTokensToday > 0)
+  assert.ok(!JSON.stringify(readyStatus).includes(fakeAqKey1))
+  assert.ok(!JSON.stringify(readyStatus).includes(fakeAqKey2))
+
+  const disabledStatus = DecisionGateStatusSchema.parse(
+    await getDecisionGateStatus(pool, gateOwner, { env: { ...gateEnv, PAPA_DECISION_GATE: '0' } }),
+  )
+  assert.equal(disabledStatus.enabled, false)
+  assert.equal(disabledStatus.status, 'disabled')
+
+  const unconfiguredStatus = DecisionGateStatusSchema.parse(
+    await getDecisionGateStatus(pool, gateOwner, {
+      env: {
+        PAPA_DECISION_GATE: '1',
+      },
+    }),
+  )
+  assert.equal(unconfiguredStatus.enabled, true)
+  assert.equal(unconfiguredStatus.status, 'unconfigured')
+  assert.equal(unconfiguredStatus.configuredKeysCount, 0)
+
+  // Put both keys into cooldown via mocked 429 -> degraded_cooldown
+  try {
+    await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, gateDigest, {
+      env: gateEnv,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { message: 'Please retry in 45s.' } }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    })
+    const cooldownStatus = DecisionGateStatusSchema.parse(
+      await getDecisionGateStatus(pool, gateOwner, { env: gateEnv }),
+    )
+    assert.equal(cooldownStatus.status, 'degraded_cooldown')
+    assert.equal(cooldownStatus.activeKeysCount, 0)
+    assert.equal(cooldownStatus.coolingDownKeysCount, 2)
+  } finally {
+    resetDecisionGateCooldownsForTest()
+  }
+
+  // HTTP GET /api/proactive/decision-gate strict owner isolation
+  await recordLlmRpdUsage(pool, {
+    ownerId: goalA.ownerId,
+    provider: 'google-decisions',
+    modelId: 'gemini-decision-2',
+    purpose: 'triage_gate',
+    count: 3,
+    promptTokens: 1200,
+    completionTokens: 0,
+  })
+  const resGateA = await app.inject({
+    method: 'GET',
+    url: '/api/proactive/decision-gate',
+    headers: { cookie: cookieA },
+  })
+  const resGateB = await app.inject({
+    method: 'GET',
+    url: '/api/proactive/decision-gate',
+    headers: { cookie: cookieB },
+  })
+  assert.equal(resGateA.statusCode, 200, resGateA.body)
+  assert.equal(resGateB.statusCode, 200, resGateB.body)
+  assert.equal(resGateA.headers['cache-control'], 'no-store')
+  assert.equal(resGateB.headers['cache-control'], 'no-store')
+  const parsedGateA = DecisionGateStatusSchema.parse(resGateA.json())
+  const parsedGateB = DecisionGateStatusSchema.parse(resGateB.json())
+  assert.ok(parsedGateA.triageCallsToday >= 3)
+  assert.equal(parsedGateB.triageCallsToday, 0)
+  assert.equal(parsedGateB.routerCallsToday, 0)
+  assert.equal(parsedGateB.totalCallsToday, 0)
+  assert.ok(!resGateA.body.includes(fakeAqKey1))
+  assert.ok(!resGateA.body.includes(fakeAqKey2))
 })

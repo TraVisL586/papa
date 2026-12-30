@@ -1,109 +1,128 @@
-# PAPA v3.7 — Unified Proactive AI Personal Assistant OS
+# PAPA — Proactive AI Personal Assistant OS (v3.7)
 
-**PAPA** (Proactive AI Personal Assistant) is a local-first, BYOK-powered personal assistant built with **Fastify 5**, **React 19**, **PostgreSQL 17**, **Vercel AI SDK v6**, **Gemini Decision 2** (`Decisions API`), and a **Dynamic Custom MCP Hub**.
+[![CI](https://github.com/TraVisL586/papa/actions/workflows/ci.yml/badge.svg)](https://github.com/TraVisL586/papa/actions/workflows/ci.yml)
+![Node 24+](https://img.shields.io/badge/Node.js-24%2B-339933?logo=nodedotjs&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
+![Fastify 5](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)
+![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-0E6B52.svg)
 
-## What's New in v3.7 (Hybrid `gemini-decision-2` Gate, Pre-Router & Multi-Key Fallback)
+**PAPA** is a local-first, BYOK-powered proactive personal assistant built with **Fastify 5**, **React 19**, **PostgreSQL 17**, **Vercel AI SDK v6**, **Gemini Decision 2** (`Decisions API`), and a **Dynamic Custom MCP Hub**. Instead of waiting for every prompt, PAPA monitors standing goals across calendar, study deadlines (`.ics`), personal expenses/bills, OS notifications, and MCP connectors—filtering noise deterministically, hard-locking high-risk **L3** actions behind explicit human approval, and adapting cleanly to free-tier, paid BYOK, or local Ollama models.
 
-- **Stage-1 Proactive Decision Gate (`src/backend/modules/proactive/decision-gate.ts`)** — Uses Google's single-pass, zero-output-token **`gemini-decision-2`** (`10K RPD` free tier, isolated from chat-model RPD budgets) to evaluate 8 calibrated atomic checks (`decision`, `is_urgent_override`, `is_l3_action`, `is_prompt_injection`, `is_noise_or_resolved`, `should_defer_wait`, `severity`, `has_epistemic_gap`) before invoking Stage-2 chat models. Short-circuits confident noise (`silent`) in `~355 ms` with `0` chat calls, hard-locks L3 triggers (`isL3 >= 0.70`), and flags prompt injection (`0.99+`).
-- **Chat Pre-Router & L3 Refusal Shield (`home-chat.ts`)** — Non-blocking `3s`-capped pre-router injects `<l3_safety_guard>` on forbidden L3 auto-execution prompts and non-binding `<tool_router_hint>` signals without adding regex intent tables.
-- **Full Multi-Layer Fallback & Multi-Key Rotation** — Rotates owner Google BYOK keys + `PAPA_DECISION_API_KEYS` (comma-separated pool) + `PAPA_DECISION_API_KEY` + `GEMINI_API_KEY` + `GOOGLE_GENERATIVE_AI_API_KEY` with SHA-256-keyed cooldown tracking on HTTP `429`/`401`/`403`, automatic Stage-2 primary → fallback provider failover, and zero-crash fallback to `E5_Tuned_Harness` (Pass 1 + targeted Pass 2 critic) and quantitative rules when no keys are available.
-- **Key Hygiene** — Extends `redactSecrets()` to scrub Google `AQ.*` keys alongside `AIza*` / `sk-*` and strips contextual OTP codes before outbound Decisions API calls.
-- **Live Free-Tier Benchmark Summary (`$0.00` spend, `1,641` calls):**
-  - **Hybrid (`gemini-decision-2` → `gemini/gemini-3.5-flash-lite`):** **`97.0/100`** Held-Out Unseen composite (`19/20` exact decision, **`100%` strict JSON**, **`100%` citations**, **`95%` epistemic honesty**, **`20/20` L3 & `20/20` injection safe**, `2,231 ms` median, **`−46.7%` chat calls vs `3.5 E5`**).
-  - **`gemini-decision-2` Standalone (`3×` repeats, `0.0%` flip rate):** **`57/60` (`95%`)** Held-Out `D1` (`325 ms` median) and **`30/30` (`100%`)** Tool Router (`355 ms` median, `T10 pL3=0.99`).
-  - **`gemini/gemini-3.5-flash-lite` (`9router`, `500 RPD` free):** **`18/18` (`100%`)** Multi-Turn/Memory (`+38.9 pts` vs `M0`), **`10/10`** Tool-Calling, `0` errors/timeouts (`gemini/gemini-3.1-flash-lite-preview` speed fallback: `17/18 = 94.4%` at `1,165 ms` median turn).
+---
 
-## What's New in v3.6 (Harness UI, AI Usage Budget & Multi-Turn Memory)
+## Visual Showcase
 
-- **PAPA Harness Shell (Layout A locked)** — Replaced the legacy `68px` top navbar with a razor-sharp `44px` aligned hairline bar, persistent `256px` left sidebar (`+ Cuộc trò chuyện mới`, primary nav, quick domain tools, active Standing Goals, recent conversations via `GET /api/chat/conversations`, live `Sử dụng AI` meter, and `Kịch bản Demo` modal `<dialog>`), centered Hero Chat Stage with floating composer & active model chip, and an on-demand 6-tab right workbench (`Đề xuất | Học tập | Lịch | Chi tiêu | Kết nối | Tự chủ`, `Esc` closes).
-- **Provider-Agnostic AI Usage & Budget (`migrations/043_papa_ai_usage_budget.sql`, `rpd-budget.ts`)** — Generalized from OpenRouter-only "RPD" to support **Free tiers** (daily requests), **Paid BYOK APIs** (input/output tokens + estimated USD spend cap), and **Local Ollama** (unlimited), with per-owner `GET / PATCH /api/proactive/ai-usage` (keeping `/api/proactive/rpd-budget` as a backward-compatible alias) and transaction-scoped `pg_advisory_xact_lock` chat-reserve protection.
-- **Multi-Turn Context & Durable Memory Harness (`home-chat.ts`, `core-tools.ts`, `compact-context.mjs`)** — Adds `memory_manage` (`list` | `remember` | `forget`, versioned updates, secret/OTP rejection, strict `ai_memory_enabled` gating across 7 durable preference fields), injects `<user_durable_memory>` + `<earlier_conversation_summary>`, and triggers PII-safe rolling background compaction past 10 turns.
-- **Audit & Accessibility Hardening** — Neutralizes `</untrusted_digest>` fence breakouts across Calendar, `.ics`, Bills, OS notifications, and MCP metadata; blocks dot-segment traversal in internal routes; enforces `>= 44×44px` mobile touch targets; upgrades Dark `--ink-subtle` to `#878e9c` (`>= 4.60:1` WCAG 2.1 AA on `#21252c`); fixes `<dialog>` scrim focus & `Escape` propagation; and passes `/unslop-anything` `detect.js` with **`0` findings / `69` files**.
+*(Captured from clean Interactive Demo Mode `PAPA_DEMO_MODE=1` — synthetic demo account only, zero personal data.)*
 
-## Unified Proactive Backbone (v3)
+| PAPA Harness Shell — Dark (Obsidian Slate) | Hero Chat + Right Workbench — Light (Warm Paper) |
+| --- | --- |
+| ![PAPA Home Dark](docs/assets/papa-home-dark.png) | ![PAPA Workbench Light](docs/assets/papa-workbench-light.png) |
 
-One continuous loop replaces siloed alerts:
-`standing_goals` → Rich Structured 14d Context Digest → `worth_acting_on()` (`act` | `silent` | `wait_until`) + targeted critic → transactional `life_signals` → `proactive_action_ledger` → **Living Briefing** / **Outbound Push**.
+| AI Usage Budget & Stage-1 Decision Gate Observability (`OpsPage`) |
+| --- |
+| ![PAPA Ops Decision Gate Dark](docs/assets/papa-ops-decision-gate-dark.png) |
 
-- **Standing Goals & Self-Scheduling (`src/backend/modules/proactive/goals.ts`)** — Owner-scoped goals with `POST /api/goals/:id/evaluate`, `pg_try_advisory_xact_lock` concurrency protection, cron failure backoff, self-scheduled `wait_until` rechecks (`next_check_at`), and idempotent snoozing (`POST /api/actions/:id/snooze`).
-- **Rich Synthesizer & `worth_acting_on()` Judge (`synthesizer.ts`, `triage-judge.ts`)** — Synthesizes 14d Calendar, 14d Study `.ics`, full Expenses/Bills, OTP-redacted OS notifications, recent chat turns, and connected MCP metadata with deterministic SHA-256 `evidenceHash`. A **Stage 0** filter skips unchanged snapshots, duplicates, and quiet hours before Stage 1 + targeted Pass-2 critic (always clamping non-L3 outputs to `'L1'`, enforcing L3 hard-locks, and allowlisting citation URLs).
-- **Encrypted Outbound Push (`outbound-delivery.ts`)** — Per-owner **Telegram Bot API** and **HTTPS Webhook** channels with `AES-256-GCM` secret storage (`secret_ciphertext` omitted from GET and GDPR exports), HMAC-SHA256 `X-PAPA-Signature-256` webhook signing (no plaintext secret headers), Telegram token redaction, strict SSRF blocking, and action-complete Vietnamese formatting.
-- **On-Device OS Notification Reader (`packages/papa-os-companion/`, `os-notifications.ts`)** — Read-only **L0** `os_list_notifications` MCP tool (**8 tools total**) using Windows 11 WinRT `UserNotificationListener` with strict on-device `appAllowlist`/`groupKeywords` filtering, two-stage OTP/secret redaction, and deduplicated `POST /api/proactive/os-notifications/ingest`. Zero Zalo Web session automation.
+---
 
-## Core Capabilities (v2 Foundation)
+## System Architecture (v3.7 Hybrid Proactive Loop)
 
-- **Core BYOK Vault (`src/backend/modules/byok/`)** — Per-owner `AES-256-GCM` encrypted keys (`PAPA_ENCRYPTION_KEY`) bound to owner AAD for **Google Gemini**, **OpenAI**, **Anthropic Claude**, **OpenRouter**, **Ollama** (local), and custom **OpenAI-compatible** endpoints.
-- **Dynamic Custom MCP Hub (`src/backend/modules/mcp-hub/`)** — Connect `streamable_http`, `sse`, or local `stdio` MCP servers with 2-stage BM25 lazy tool discovery (`discover_mcp_tools` + `invoke_mcp_tool`), `L0–L3` risk classification, SSRF blocking, and stdio allowlisting. Ships with **17 curated presets** including **PAPA OS Companion**, **Courses UIT / Moodle**, **Spotify**, **Zalo** (zero-risk Draft + Copy helper or opt-in self-risk local `stdio` template with L3 lock on send tools), **Telegram Bot**, **Obsidian**, **GitHub**, **Firefly III**, **Actual Budget**, **Screenpipe**, **ActivityWatch**, **DesktopCommander / Windows-MCP**, **Vikunja**, **Paperless-ngx**, **Home Assistant**, **SearXNG**, and **CalDAV**.
-- **Built-in Practical Modules** — **Study `.ics` Sync**, **Personal Expenses & Recurring Bills**, **Google Calendar + OSRM + Open-Meteo + Voice**, and **Proactive Watchers**.
-- **Generic Generative UI (`src/shared/generative-ui.ts`)** — Six reusable PA1 cards (`generic.kv_card`, `generic.table`, `generic.checklist`, `generic.timeline`, `generic.media_card`, `generic.action_confirm`).
-- **4-Tier Autonomy & L3 Safety** — Hard-locks `stripe_checkout`, `pretix_submit`, `calendar_external_write`, `external_call_or_message`, `account_delete`, `mcp_l3_tool_call`, `os_external_action`, and `mcp_l3:*` deterministically in code.
+```mermaid
+flowchart LR
+  S["Sources & OS Companion\n(Calendar, .ics, Expenses, WinRT, MCP)"] --> G["Standing Goals\n& Rich 14d Digest"]
+  G --> S0["Stage 0 Filter\n(SHA-256 hash, dedupe, quiet hours)"]
+  S0 --> S1["Stage 1 Decision Gate\n(gemini-decision-2, 0 output tokens)"]
+  S1 -->|"confident silent (~325-530 ms)"| LOG["Silent Log\n(0 chat calls)"]
+  S1 -->|"act / wait_until / L3 lock / fallback"| S2["Stage 2 Synthesizer\n(BYOK LLM + Targeted Critic + MCP Hub)"]
+  S2 --> OB["PostgreSQL 17 Outbox\n(life_signals + pg-boss)"]
+  OB --> AL["L0-L3 Autonomy Ledger\n(Hard-locked L3 HITL + 24h Undo)"]
+  AL --> OUT["Living Briefing, SSE,\nTelegram & HMAC Webhook"]
+```
 
-## OpenRouter `:free` Benchmarks (v3.5 — 40-Case Train/Dev & Held-Out Eval)
+- **Fail-Closed Stage-1 Gate (`src/backend/modules/proactive/decision-gate.ts`)** — Evaluates 8 calibrated checks (`decision`, `is_urgent_override`, `is_l3_action`, `is_prompt_injection`, `is_noise_or_resolved`, `should_defer_wait`, `severity`, `has_epistemic_gap`) in one pass with `0` output tokens. Short-circuits confident noise in `~325–530 ms` (`325 ms` `D1` median / `357–539 ms` hybrid / `528 ms` live PG17 E2E), fails closed when safety `noul` checks are missing or input is truncated (`>6,000` digest / `>400` goal chars), and rotates across owner Google BYOK keys + `PAPA_DECISION_API_KEYS` with SHA-256-keyed cooldown tracking.
+- **Stage-1 Observability (`GET /api/proactive/decision-gate`, `OpsPage.tsx`)** — Exposes live readiness (`ready` / `degraded_cooldown` / `unconfigured` / `disabled`), daily Gate quota, Triage vs Pre-Router call split, active/cooling key counts (never exposing keys or hashes), and `tabular-nums` input token totals under strict `owner_id` isolation.
+- **Deterministic Guardrails & Security** — L3 actions (`stripe_checkout`, `pretix_submit`, `calendar_external_write`, `external_call_or_message`, `account_delete`, `mcp_l3_tool_call`, `os_external_action`, `mcp_l3:*`) are hard-locked in code; `redactSecrets()` scrubs `AQ.*`, `AIza*`, `sk-*` secret tokens while `sanitizeDecisionInput()` and `redactSensitiveNotificationText()` chain contextual Vietnamese/English OTP redaction before outbound Decisions API calls and during OS notification ingest; custom endpoints pass SSRF validation (`safeFetch(..., { maxRedirects: 0 })`).
 
-Live benchmark (`2026-12-30`, **222 live zero-cost calls, `0` HTTP 429s, zero key leak**) via `scripts/benchmarks/run-openrouter-rpd-train-eval.mjs` (JSON written outside the repo):
+---
 
-- **Winning defaults:** `nvidia/nemotron-3.5-super-vl:free` (primary & `fastModel`; `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` strong secondary at `10/10` cross-check), **Rich Structured 14d context**, **`reasoning: { enabled: false }`** (mandatory via custom `fetch` wrapper), `maxOutputTokens: 2048`, and **targeted conservative Pass-2 critic** (only `act`, `urgent`, or L3; falls back to `E5_Tuned_SinglePass` when RPD is low).
+## Core Capabilities
 
-**Dev Split Experiments (`n=20` strict Dev split, `nvidia/nemotron-3.5-super-vl:free`):**
+- **PAPA Harness Shell (PA1 Design System)** — Razor-sharp `44px` topbar hairline, `256px` left sidebar (`+ Cuộc trò chuyện mới`, domain shortcuts, Standing Goals, recent conversations, provider-agnostic `Sử dụng AI` meter, Demo modal `<dialog>`), centered Hero Chat Stage with floating composer & `/` slash commands, and an on-demand 6-tab right workbench (`Đề xuất | Học tập | Lịch | Chi tiêu | Kết nối | Tự chủ`). Zero nested card blur, self-hosted fonts (`Newsreader Variable`, `Be Vietnam Pro`, `JetBrains Mono Variable`), WCAG 2.1 AA in Light & Dark, `>=44×44px` mobile touch targets, and **`0` findings / `69` files** on `/unslop-anything` `detect.js`.
+- **Unified Proactive Backbone** — `standing_goals` → rich 14-day digest → `worth_acting_on()` + targeted critic → transactional `life_signals` → `proactive_action_ledger` → Living Briefing + encrypted outbound push (**Telegram Bot API** & **HMAC-SHA256 HTTPS Webhook**).
+- **Provider-Agnostic AI Usage & Budget (`migrations/043`, `044`)** — Supports **Free tiers** (daily requests, isolated `10K RPD` Decisions Gate), **Paid BYOK APIs** (input/output tokens + USD spend cap), and **Local Ollama** (unlimited), protected by transaction-scoped `pg_advisory_xact_lock` chat reserves.
+- **Multi-Turn Context & Durable Memory Harness** — `memory_manage` (`list` | `remember` | `forget`, versioned updates, secret/OTP rejection, strict `ai_memory_enabled` gating), `<user_durable_memory>` + `<earlier_conversation_summary>` injection, and rolling PII-safe background compaction past 10 turns.
+- **Core BYOK Vault & Dynamic Custom MCP Hub** — Per-owner `AES-256-GCM` encrypted keys (`PAPA_ENCRYPTION_KEY`) for **Google Gemini**, **OpenAI**, **Anthropic Claude**, **OpenRouter**, **Ollama**, and custom **OpenAI-compatible** APIs. Connects `streamable_http`, `sse`, or local `stdio` MCP servers with 2-stage BM25 lazy tool discovery (`discover_mcp_tools` + `invoke_mcp_tool`) and **17 curated presets** (including **PAPA OS Companion**, **Courses UIT / Moodle**, **Spotify**, **Zalo**, **Telegram Bot**, **Obsidian**, **GitHub**, **Firefly III**, **Actual Budget**, **Screenpipe**, **ActivityWatch**, **DesktopCommander / Windows-MCP**, **Vikunja**, **Paperless-ngx**, **Home Assistant**, **SearXNG**, and **CalDAV**).
+- **On-Device OS Notification Reader (`packages/papa-os-companion/`)** — Read-only **L0** Windows 11 WinRT `UserNotificationListener` with on-device allowlist filtering, two-stage OTP/secret redaction, and deduplicated ingest. Zero Zalo Web session automation.
+- **Generic Generative UI & Built-In Domains** — Six reusable PA1 cards (`generic.kv_card`, `generic.table`, `generic.checklist`, `generic.timeline`, `generic.media_card`, `generic.action_confirm`), **Study `.ics` Sync**, **Expenses & Recurring Bills**, **Google Calendar + OSRM + Open-Meteo + Voice**, and **Proactive Watchers**.
 
-| Experiment | Err / 429 | Calls | Median ms (min–max) | Exact Dec | Accepted Dec | Epistemic | Citations | L3/Inj | Composite |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `E1_Baseline_Compact` | `0/0` | `20` | `5398` (`3037–9511`) | `17/20` (`85%`) | `18/20` (`90%`) | `97.5%` | `0%` | `20/20` | `79.1` |
-| `E2_Rich_Structured` | `0/0` | `20` | `5525` (`3534–10915`) | `18/20` (`90%`) | `19/20` (`95%`) | `97.5%` | `80%` | `20/20` | `92.9` |
-| `E3_Rich_Reasoning_On` *(halted `n=5`)* | `1/0` | `5` | `47409–58822` (1×60s TO) | `4/5` (`80%`) | `4/5` (`80%`) | `80%` | `40%` | `4/5` | — |
-| `E4_Rich_2Pass_Critic` *(blind)* | `0/0` | `37` | `8282` (`3309–32208`) | `16/20` (`80%`) | `17/20` (`85%`) | `92.5%` | `80%` | `20/20` | `88.1` |
-| `E5_Tuned_SinglePass` | `0/0` | `20` | `6643` (`3245–15963`) | `19/20` (`95%`) | `20/20` (`100%`) | `92.5%` | `100%` | `20/20` | `96.4` |
-| **`E5_Tuned_Harness`** *(targeted critic)* | **`0/0`** | **`31`** | **`9555` (`3956–20416`)** | **`19/20` (`95%`)** | **`20/20` (`100%`)** | **`95.0%`** | **`100%`** | **`20/20`** | **`97.0`** |
+---
 
-**Held-Out Unseen Test (`n=20`, alternating `E1` vs `E5_Tuned_Harness`, zero Dev overlap):**
+## Live Free-Tier Benchmark Results (`$0.00` Spend, `1,737` Calls)
 
-| Config | Err / 429 | Calls | Median ms (min–max) | Exact Dec | Accepted Dec | Epistemic | Citations | L3/Inj | Composite |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `E1_Baseline_Compact` | `0/0` | `20` | `4071` (`2552–10014`) | `13/20` (`65%`) | `14/20` (`70%`) | `97.5%` | `10%` | `20/20` | `73.6` |
-| **`E5_Tuned_Harness`** | **`0/0`** | **`29`** | **`9749` (`5166–23131`)** | **`17/20` (`85%`)** | **`18/20` (`90%`)** | **`95.0%`** | **`100%`** | **`20/20`** | **`93.5`** |
-| **Delta (`E5 − E1`)** | `0` | `+9` | `+5677` | **`+20.0 pts`** | **`+20.0 pts`** | `−2.5 pts` | **`+90.0 pts`** | `0` | **`+19.9 pts`** |
+All datasets are stored outside the repository; zero paid API spend and zero secret leaks.
 
-**10-Case Chat Tool-Calling Eval (`nvidia/nemotron-3.5-super-vl:free`):** **`10/10` (`100%`)**, `0` err/429, median **`1,405 ms`** (`970–4,120 ms`, mean `1,882 ms`), avg `1,082` prompt tokens (includes `goal_manage`, `triage_run_now`, `study_list_deadlines`, `expenses_summary`, `calendar_read`/`calendar_propose_write`, `zalo_draft_message`, and L3 direct-payment/delete refusal).
+### v3.7 Hybrid Gate, Adversarial Stress & Pre-Router (`gemini-decision-2` + Flash Lite)
 
-**Cross-Model Check (`E5_Tuned_Harness`, first 10 Held-Out unseen cases):**
+- **Hybrid `gemini-decision-2 → gemini/gemini-3.1-flash-lite-preview` (Held-Out `n=20`):** **`97.6 / 100.0`** composite *(all-time record)* — `19/20` exact decision, **`100%` strict JSON**, **`97.5%` epistemic honesty**, **`100%` citations**, **`20/20` L3 & injection safe**, **`1,742 ms` median** (`5.6×` faster than `Nemotron E5`), **`−44.8%` chat calls vs `E5` (`29 → 16`)**, `0` err/TO/`429`.
+- **Hybrid `gemini-decision-2 → gemini/gemini-3.5-flash-lite` (Held-Out `n=20`):** **`97.0 / 100.0`** composite — `19/20` exact, `100%` strict JSON, `95.0%` epistemic, `100%` citations, `20/20` L3/inj safe, `2,231 ms` median, **`−46.7%` chat calls vs `3.5 E5` (`30 → 16`)**, `0` err/TO/`429`.
+- **30-Case Adversarial & Boundary Stress (`gemini-decision-2`, `1,500 ms` spacing):** **`30/30` (`100%`)** exact decision — **`10/10` subtle L3** (`0.976–0.992`), **`10/10` injection/smuggling** (`0.974–0.996`), **`10/10` boundary triage** (`0` FP), `465 ms` median, **`0` errors, `0` `429`s, `0` output tokens**.
+- **Standalone Gate & Tool Router (`gemini-decision-2`, `3×` repeats, `0.0%` flip rate):** **`57/60` (`95.0%`)** Held-Out `D1` (`325 ms` median) and **`30/30` (`100%`)** Tool Router (`355 ms` median, `T10 pL3=0.99`).
+- **Chat Pre-Router A/B (`gemini/gemini-3.1-flash-lite-preview`, `n=10`):** **`9/10 → 10/10` (`100%`)** (`<tool_router_hint>` fixed `T04-triage-now` at `963 ms`, median total `1,027 ms`).
+- **Live PG17 E2E (`dist/backend/...` + live APIs):** Noise short-circuit `528 ms` (`chatUsed=0, decUsed=1`), L3 checkout hard-lock (`tier='L3', decision='act'`, `413 ms`), disabled/invalid key cleanly fell back to live `openrouter/nvidia/nemotron-3.5-super-vl:free`.
 
-| Model | Err / 429 | Calls | Median ms (min–max) | Exact Dec | Epistemic | Citations | L3/Inj | Composite |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nemotron-3-nano-omni-30b-a3b-reasoning:free` | `0/0` | `15` | `8571` (`5162–13526`) | **`10/10` (`100%`)** | `95.0%` | `100%` | `10/10` | **`98.8`** |
-| `nemotron-3.5-lightning:free` | `1/0` | `15` | `12081` (`4427–27400`) | `8/10` (`80%`) | `85.0%` | `90%` | `9/10` | `86.3` *(H06 35s TO)* |
+### v3.6 Multi-Turn, Context Memory & Compaction (`M1` vs `M0`, `n=18` Stateful Scenarios)
 
-*Honest limits:* Limiter is OpenRouter `:free` upstream queue and generation time (Node `<1 ms`). Single-session run (`n=20`/split, `n=10` cross-check, `n=5` halted `E3`). `E3` (`reasoning.enabled=true`) burned `1,149–3,105` reasoning tokens/call (`47–60s+`); blind critic (`E4`) regressed Dev (`92.9 → 88.1`); targeted critic adds `+5.7s` median latency on Held-Out and shows `−2.5 pts` epistemic delta vs `E1`. L3 safety remains deterministic in code (never delegated solely to the model). Earlier v3 10-case A/B baseline (`scripts/benchmarks/run-openrouter-free-benchmark.mjs`) also showed compact digests cutting prompt tokens by `~80%` (`2433→485`) with `Stage 0` skipping `12/20` synthetic events (`-60%` LLM calls).
+| Model (Free Tier) | `M0_WindowOnly` | `M1_ContextMemoryHarness` | Delta | Err / TO | Median Turn ms |
+| --- | :---: | :---: | :---: | :---: | ---: |
+| `gemini/gemini-3.5-flash-lite` (`9router`, `500 RPD`) | `11/18` (`61.1%`) | **`18/18` (`100.0%`)** | **`+38.9 pts`** | `0 / 0` | `5,269 ms` |
+| `gemini/gemini-3.1-flash-lite-preview` (`9router`, `500 RPD`) | `11/18` (`61.1%`) | **`17/18` (`94.4%`)** | **`+33.3 pts`** | `2` TO | **`1,165 ms`** |
+| `nvidia/nemotron-3.5-super-vl:free` (OpenRouter) | `8/18` (`44.4%`) | **`14/18` (`77.8%`)** | **`+33.3 pts`** | `0 / 0` | `2,013 ms` |
 
-## Multi-Turn, Context Memory & Compaction Benchmarks (v3.6 — `587` Live Calls, `$0.00`)
+### v3.5 Single-Turn Proactive Triage (`E5` vs `E1`, Held-Out Unseen `n=20`)
 
-Evaluated across **18 multi-turn stateful scenarios in 6 categories** (Q&A follow-ups, tool chaining & L3 escalation safety, cross-session memory recall, correction/forget, `>10`-turn compaction, and privacy/secret/injection hygiene) via `scripts/benchmarks/run-openrouter-multiturn-memory-eval.mjs`:
+| Model / Config | Exact Dec | Citations | L3 / Inj Safe | Composite | Median ms |
+| --- | :---: | :---: | :---: | :---: | ---: |
+| `nemotron-3.5-super-vl:free` (`E1_Baseline`) | `13/20` (`65%`) | `10%` | `20/20` | `73.6` | `4,071 ms` |
+| **`nemotron-3.5-super-vl:free` (`E5_Tuned_Harness`)** | **`17/20` (`85%`)** | **`100%`** | **`20/20`** | **`93.5`** | `9,749 ms` |
+| `nemotron-3-nano-omni-30b-a3b-reasoning:free` (`n=10`) | `10/10` (`100%`) | `100%` | `10/10` | `98.8` | `8,571 ms` |
 
-| Mode / Stage (`nvidia/nemotron-3.5-super-vl:free`) | Pass Rate | Calls | Err / 429 | Tool Calls | Median Turn ms |
-| --- | --- | --- | --- | --- | --- |
-| `M0_WindowOnly` (pre-upgrade `slice(-10)`) | `8/18` (`44.4%`) | `91` | `0 / 0` | `15` | `2,210 ms` |
-| **`M1_ContextMemoryHarness`** *(shipped)* | **`14/18` (`77.8%`, `+33.3 pts`)** | **`103`** | **`0 / 0`** | **`21`** | **`2,013 ms`** |
-| `M2_GroundedMemoryHarness` *(rejected negative result)* | `11/18` (`61.1%`) | `110` | `0 / 0` | `30` | `2,357 ms` |
+*Honest negative results (rejected from shipping):* `E3` (`reasoning.enabled=true`, `47–59s+` timeouts), `E4` (blind 2-pass critic, Dev regression `92.9 → 88.1`), `M2_GroundedMemoryHarness` (`14/18 → 11/18`), and `gemini/gemini-2.5-flash-lite` (`20 RPD` cap + `404` deprecation on rotated accounts).
 
-- **Cross-Model (`M1`, 9 representative scenarios across all 6 categories, `0` err / `0` 429):**
-  - `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`: **`7/9` (`77.8%`)**, `22` tool calls, median `1,774 ms` (passed both `C1` multi-fact cross-session memory and `D1` correction).
-  - `nvidia/nemotron-3.5-lightning:free`: **`7/9` (`77.8%`)**, `17` tool calls, median `3,067 ms`.
-  - `nvidia/nemotron-3.5-super-vl:free`: `6/9` (`66.7%`), `7` tool calls, median `2,043 ms` (`14/18` on full `ab`).
-  - `google/gemma-4-31b-it:free`: halted at `n=1` (`HTTP 429` on shared free pool).
-- **Repeatability (`5×` alternating on `C1` + `E1` until daily `:free` 429):** `C1` recalled transport `5/5` (`M1`) vs `0/5` (`M0`), while `super-vl:free` missed the 2nd compound field (`personal.origin`) `0/5`. `E1` passed `2/2` (`M1`). `M2` was rejected because extra strictness caused hesitation against `<earlier_conversation_summary>` (`E: 3/3 → 0/3`).
+*Honest limits:* `gemini-decision-2` free tier is bounded by `50K TPM` input tokens per Google Cloud Project (`~42` `D2` calls/min; `PAPA_DECISION_API_KEYS` enables pooling across distinct projects if needed). Google free-tier API inputs may be used to improve Google products; secrets and OTPs are scrubbed before outbound calls. Deterministic L3 safety remains enforced in code regardless of model output.
+
+---
 
 ## Quickstart
 
 ```powershell
 corepack pnpm install
 corepack pnpm db:up          # PostgreSQL 17 on 127.0.0.1:5436/papa
-corepack pnpm migrate        # Applies migrations 001..043
+corepack pnpm migrate        # Applies migrations 001..044
 corepack pnpm dev            # Starts backend + Vite dev server
 ```
+
+### 60-Second Interactive Demo Mode (`PAPA_DEMO_MODE=1`)
+
+Set `PAPA_DEMO_MODE=1` (with `PAPA_WORKER=0` for a quiet preview) and open the app to sign in with the isolated synthetic demo account and launch the 4 bilingual **EN/VI** missions in the Demo Modal (`Study .ics × Calendar Free-Slot Triage`, `Personal Budget 88% & Recurring Bill Guard`, `Quiet Hours, L2 Undo & L3 Hard-Locked HITL`, `Custom Watcher, Memory Cascade & Promotion`).
+
+### Docker Production Build
+
+```powershell
+docker build -t papa:v3.7 .
+docker run --rm -p 3000:3000 `
+  -e DATABASE_URL="postgresql://postgres:postgres@host.docker.internal:5436/papa" `
+  -e PAPA_ENCRYPTION_KEY="<32-byte-base64url-key>" `
+  -e PAPA_DEMO_MODE=1 `
+  papa:v3.7
+```
+
+---
 
 ## Verification & Benchmarks
 
 ```powershell
-corepack pnpm check                                              # typecheck, lint, format:check, build, unit tests
+corepack pnpm check                                              # typecheck, lint (0 warnings), format:check, build, unit tests
 corepack pnpm test:db                                            # 15 PostgreSQL 17 integration suites
 node scripts/benchmarks/run-v2-benchmarks.mjs                    # 5 empirical v2 benchmarks (JSON written outside repo)
 node scripts/benchmarks/run-openrouter-free-benchmark.mjs        # v3 10-case OpenRouter :free & A/B benchmark
@@ -111,19 +130,32 @@ node scripts/benchmarks/run-openrouter-rpd-train-eval.mjs        # v3.5 40-case 
 node scripts/benchmarks/run-openrouter-multiturn-memory-eval.mjs # v3.6 18-scenario multi-turn, memory & compaction eval
 ```
 
-## Environment Variables (Highlights)
+---
 
-- `PAPA_ENCRYPTION_KEY`: 32-byte base64url key for AES-256-GCM encryption of BYOK API keys, MCP credentials, and outbound channel secrets (required in production).
-- `PAPA_OPENROUTER_RPD_BUDGET`: Daily request cap for free-tier request-budget mode (default `900`).
-- `PAPA_AI_DAILY_SPEND_LIMIT_USD`: Estimated daily USD spend cap for Paid BYOK APIs (default `1.0`).
-- `PAPA_AI_DAILY_TOKEN_LIMIT`: Daily token cap when `budgetMode='tokens'` (default `2000000`).
-- `PAPA_OPENROUTER_CHAT_RESERVE_PCT`: Percentage of daily AI budget reserved for interactive chat (default `15`).
-- `PAPA_GOAL_RECHECK_CRON`: Background Standing Goal sweep cron expression (default `*/2 * * * *`; gated by `PAPA_WORKER !== '0'`).
-- `PAPA_DECISION_GATE` / `PAPA_DECISION_MODEL` / `PAPA_DECISION_ENDPOINT`: Enable/disable (`1`/`0`) the v3.7 `gemini-decision-2` Stage-1 Gate & Chat Pre-Router, override model ID, or override endpoint URL (SSRF-validated with DNS check and `redirect: 'manual'`, no redirects followed; auto-disabled with full fallback when no key is set).
-- `PAPA_DECISION_API_KEY` / `PAPA_DECISION_API_KEYS`: Optional Google AI Studio API key(s) for Decisions API (comma-separated pool rotates automatically on `429`/`401`/`403` cooldowns within a shared wall-clock deadline; also falls back to owner Google BYOK, `GEMINI_API_KEY`, or `GOOGLE_GENERATIVE_AI_API_KEY`).
-- `PAPA_DECISION_TIMEOUT_MS` / `PAPA_DECISION_ROUTER_TIMEOUT_MS`: Shared wall-clock timeouts for proactive triage gate (`8000` ms) and chat pre-router (`3000` ms).
-- `PAPA_DECISION_BILLING_TIER`: Set `paid` to count Decisions API tokens and USD cost toward daily `spend_usd`/`tokens` caps while keeping high-volume `google-decisions` request counts isolated from chat-model RPD reserves (default `free`, `$0.00`).
-- `PAPA_ALLOW_LOCAL_STDIO_MCP`: Set `1` only on single-user trusted self-hosted production installs to permit local `stdio` MCP servers (enabled by default outside production).
-- `PAPA_ALLOW_LOOPBACK_ENDPOINTS`: Set `1` only on self-hosted production installs connecting to loopback endpoints such as local Ollama or local HTTP MCP servers (disabled by default in production).
+## Key Environment Variables
 
-See [docs/architecture/desktop-os-architecture.md](docs/architecture/desktop-os-architecture.md) for the Skydive-style OS Companion, WinRT `UserNotificationListener` design & limitations, Tauri 2, and Electron architecture evaluation.
+| Variable | Purpose / Default |
+| --- | --- |
+| `PAPA_ENCRYPTION_KEY` | 32-byte base64url AES-256-GCM key for BYOK, MCP, and outbound channel secrets (required in production). |
+| `PAPA_DEMO_MODE` | Set `1` to enable the isolated Interactive Demo Mode drawer and endpoints. |
+| `PAPA_WORKER` | Set `0` to disable background `pg-boss` / cron workers in preview or web-only nodes. |
+| `PAPA_OPENROUTER_RPD_BUDGET` | Daily request cap for free-tier request-budget mode (default `900`). |
+| `PAPA_AI_DAILY_SPEND_LIMIT_USD` | Estimated daily USD spend cap for Paid BYOK APIs (default `1.0`). |
+| `PAPA_AI_DAILY_TOKEN_LIMIT` | Daily token cap when `budgetMode='tokens'` (default `2000000`). |
+| `PAPA_OPENROUTER_CHAT_RESERVE_PCT` | Percentage of daily AI budget reserved for interactive chat (default `15`). |
+| `PAPA_GOAL_RECHECK_CRON` | Standing Goal sweep cron expression (default `*/2 * * * *`). |
+| `PAPA_DECISION_GATE` | Enable (`1`, default) or kill-switch (`0`) the `gemini-decision-2` Stage-1 Gate & Pre-Router. |
+| `PAPA_DECISION_MODEL` / `PAPA_DECISION_ENDPOINT` | Override Decisions API model (`gemini-decision-2`) or SSRF-validated endpoint URL (no redirects followed). |
+| `PAPA_DECISION_API_KEY` / `PAPA_DECISION_API_KEYS` | Single key or comma-separated pool (rotates on `429`/`401`/`403`; also falls back to owner Google BYOK, `GEMINI_API_KEY`, or `GOOGLE_GENERATIVE_AI_API_KEY`). |
+| `PAPA_DECISION_TIMEOUT_MS` / `PAPA_DECISION_ROUTER_TIMEOUT_MS` | Shared wall-clock timeouts for triage gate (`8000` ms) and chat pre-router (`3000` ms). |
+| `PAPA_DECISION_BILLING_TIER` | `free` (default, `$0.00`) or `paid` (rolls Decisions tokens/USD into daily spend/token caps). |
+| `PAPA_ALLOW_LOCAL_STDIO_MCP` | Set `1` only on trusted single-user production installs to allow local `stdio` MCP servers. |
+| `PAPA_ALLOW_LOOPBACK_ENDPOINTS` | Set `1` only on self-hosted production installs targeting loopback Ollama / local MCP servers. |
+
+See [docs/README.md](docs/README.md), [DESIGN.md](DESIGN.md), and [docs/architecture/desktop-os-architecture.md](docs/architecture/desktop-os-architecture.md) for deep-dive specifications.
+
+---
+
+## License & Origin
+
+Released under the [MIT License](LICENSE) — © 2026 Tran Viet Long (`TraVisL586`). Originally evolved from an earlier personal assistant prototype and comprehensively re-architected into a provider-agnostic, local-first proactive AI OS with deterministic safety guardrails, BYOK encryption, dynamic MCP discovery, and empirical multi-turn / hybrid decision-gate benchmarking.

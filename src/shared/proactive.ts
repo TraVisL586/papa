@@ -342,6 +342,33 @@ export type RpdBudgetStatus = z.infer<typeof RpdBudgetStatusSchema>
 export const AiUsageBudgetStatusSchema = RpdBudgetStatusSchema
 export type AiUsageBudgetStatus = RpdBudgetStatus
 
+export const DECISION_GATE_STATUSES = [
+  'ready',
+  'degraded_cooldown',
+  'unconfigured',
+  'disabled',
+] as const
+export const DecisionGateStatusSchema = z
+  .object({
+    enabled: z.boolean(),
+    status: z.enum(DECISION_GATE_STATUSES),
+    model: z.string().trim().min(1).max(120),
+    billingTier: z.enum(['free', 'paid']),
+    usageDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    configuredKeysCount: z.number().int().nonnegative(),
+    activeKeysCount: z.number().int().nonnegative(),
+    coolingDownKeysCount: z.number().int().nonnegative(),
+    dailyBudgetPerKey: z.number().int().positive(),
+    triageCallsToday: z.number().int().nonnegative(),
+    routerCallsToday: z.number().int().nonnegative(),
+    totalCallsToday: z.number().int().nonnegative(),
+    inputTokensToday: z.number().int().nonnegative(),
+    estimatedCostUsdToday: z.number().nonnegative(),
+    resetAtUtcIso: z.string().datetime({ offset: true }),
+  })
+  .strict()
+export type DecisionGateStatus = z.infer<typeof DecisionGateStatusSchema>
+
 export const ChatConversationSummarySchema = z
   .object({
     conversationId: z.string().uuid(),

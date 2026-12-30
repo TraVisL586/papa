@@ -1,7 +1,8 @@
 {
   "name": "papa",
-  "version": "1.0.0",
-  "description": "PAPA — Proactive AI Personal Assistant with Cross-Domain Ripple Engine, 4-Tier Autonomy, and Duet Split-Pane Workspace",
+  "version": "3.7.0",
+  "license": "MIT",
+  "description": "PAPA — Local-first Proactive AI Personal Assistant with Gemini Decision 2 Gate, BYOK Multi-Provider Vault, Dynamic MCP Hub, and 4-Tier HITL Autonomy",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.1",

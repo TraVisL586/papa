@@ -50,8 +50,6 @@ test(
     const reads = new Map()
     const remoteEvents = new Map()
 
-    let app
-
     async function notice(watch, message = '2', state = 'exists', patch = {}) {
       return app.inject({
         method: 'POST',
@@ -94,7 +92,7 @@ test(
       reads.set(account, (reads.get(account) ?? 0) + 1)
       return Response.json({ items: remoteEvents.get(account) ?? [] })
     })
-    app = buildApp({ auth: { enabled: true, origin } })
+    const app = buildApp({ auth: { enabled: true, origin } })
     t.after(() => app.close())
     await app.ready()
 

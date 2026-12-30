@@ -23,7 +23,6 @@ import {
 } from '../src/frontend/src/features/appointments/voice-input-intent.ts'
 import {
   buildPlan,
-  callLeadMinutes,
   createLocationRateLimiter,
   isLocalLocationQuery,
   reverseLocation,
@@ -193,7 +192,7 @@ test('Travel keeps the working source when route or weather is unavailable', asy
   assert.equal(weatherFailed.rainProbability, null)
 })
 
-test('Location search uses Photon only (no public Nominatim), coalesces in-flight calls, and rate-limits remote lookups per recipient', async (t) => {
+test('Location search uses Photon only (no public Nominatim), coalesces in-flight calls, and rate-limits remote lookups per recipient', async (_t) => {
   const venuePin = await searchLocations('Nhà Văn hóa Thanh Niên', { endpoint: 'off' })
   assert.equal(venuePin.ok, true)
   assert.equal(venuePin.data.points[0].label, 'Nhà Văn hóa Thanh Niên, Quận 1, TP.HCM')
@@ -3424,7 +3423,6 @@ test('Personal calendar excludes withdrawn draft turns from reasoner history in 
 })
 
 test('Regression fixes: online edit toggle, withdraw empty actions, past/invalid dates, full-day freeSummary, focused delete, notes & grounded delegate', async (t) => {
-  const { default: Fastify } = await import('fastify')
   const { buildApp } = await import('../dist/backend/app.js')
   const { answerCalendar } =
     await import('../dist/backend/modules/agent/subagents/personal/home-calendar.mjs')

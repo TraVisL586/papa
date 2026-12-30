@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import { z } from 'zod'
 import type {
+  DecisionGateStatus,
   SignalSeverity,
   StandingGoal,
   WorthActingDecisionType,
@@ -14,7 +15,7 @@ import {
   validateSafeEndpointUrl,
 } from '../byok/providers.ts'
 import { OTP_CONTEXT_RE } from './os-notifications.ts'
-import { recordLlmRpdUsage } from './rpd-budget.ts'
+import { getNextUtcMidnightIso, getUtcDateString, recordLlmRpdUsage } from './rpd-budget.ts'
 import type { EvidenceDigest } from './synthesizer.ts'
 
 export const DEFAULT_DECISION_ENDPOINT =
@@ -676,5 +677,102 @@ export async function evaluateChatPreRouter(
     outputTokens: res.outputTokens,
     latencyMs: res.latencyMs,
     model: config.model,
+  }
+}
+
+export async function getDecisionGateStatus(
+  pool: Pool | null | undefined,
+  ownerId: string,
+  opts: { env?: NodeJS.ProcessEnv; now?: Date } = {},
+): Promise<DecisionGateStatus> {
+  const env = opts.env ?? process.env
+  const now = opts.now ?? new Date()
+  const nowMs = now.getTime()
+  const usageDate = getUtcDateString(now)
+  const resetAtUtcIso = getNextUtcMidnightIso(now)
+  const billingTier: 'free' | 'paid' = env.PAPA_DECISION_BILLING_TIER === 'paid' ? 'paid' : 'free'
+
+  let enabled = false
+  let model = (env.PAPA_DECISION_MODEL?.trim() || DEFAULT_DECISION_MODEL).slice(0, 120)
+  try {
+    const config = readDecisionGateConfig(env)
+    enabled = config.enabled
+    model = config.model.slice(0, 120)
+  } catch {
+    enabled = false
+  }
+
+  pruneExpiredCooldowns(nowMs)
+  const keys = await resolveDecisionApiKeys(pool, ownerId, env)
+  const configuredKeysCount = keys.length
+  let activeKeysCount = 0
+  for (const key of keys) {
+    if ((keyCooldowns.get(hashKey(key)) ?? 0) <= nowMs) {
+      activeKeysCount += 1
+    }
+  }
+  const coolingDownKeysCount = configuredKeysCount - activeKeysCount
+
+  let triageCallsToday = 0
+  let routerCallsToday = 0
+  let totalCallsToday = 0
+  let inputTokensToday = 0
+  let estimatedCostUsdToday = 0
+
+  if (pool) {
+    try {
+      const { rows } = await pool.query<{
+        purpose: string
+        total_req: number
+        total_prompt_tokens: string | number
+        total_cost_usd: string | number
+      }>(
+        `SELECT purpose,
+                COALESCE(SUM(requests_count), 0)::int AS total_req,
+                COALESCE(SUM(prompt_tokens), 0)::bigint AS total_prompt_tokens,
+                COALESCE(SUM(estimated_cost_usd), 0)::numeric AS total_cost_usd
+         FROM llm_rpd_usage
+         WHERE owner_id = $1 AND usage_date = $2::date AND provider = $3
+         GROUP BY purpose`,
+        [ownerId, usageDate, DECISION_PROVIDER_ID],
+      )
+      for (const row of rows) {
+        const reqCount = Number(row.total_req) || 0
+        totalCallsToday += reqCount
+        if (row.purpose === 'triage_gate') triageCallsToday += reqCount
+        else if (row.purpose === 'chat_router') routerCallsToday += reqCount
+        inputTokensToday += Number(row.total_prompt_tokens) || 0
+        estimatedCostUsdToday += Number(row.total_cost_usd) || 0
+      }
+    } catch (err) {
+      const pgCode = (err as { code?: string })?.code
+      if (pgCode !== '42P01') throw err
+    }
+  }
+
+  const status: DecisionGateStatus['status'] = !enabled
+    ? 'disabled'
+    : configuredKeysCount === 0
+      ? 'unconfigured'
+      : activeKeysCount === 0
+        ? 'degraded_cooldown'
+        : 'ready'
+
+  return {
+    enabled,
+    status,
+    model,
+    billingTier,
+    usageDate,
+    configuredKeysCount,
+    activeKeysCount,
+    coolingDownKeysCount,
+    dailyBudgetPerKey: 10_000,
+    triageCallsToday,
+    routerCallsToday,
+    totalCallsToday,
+    inputTokensToday,
+    estimatedCostUsdToday: Number(estimatedCostUsdToday.toFixed(6)),
+    resetAtUtcIso,
   }
 }
