@@ -460,8 +460,7 @@ export function registerAppointments(app, guest, services, requireAccountPolicy 
     const recipient = guest(request, reply)
     reply.header('Referrer-Policy', 'no-referrer')
     const parsed = oauthQuery.safeParse(request.query)
-    let returnTo
-    const back = (outcome) => {
+    const back = (outcome, returnTo) => {
       const url = calendarReturn(returnTo)
       url.searchParams.set('calendar', outcome)
       return reply.redirect(url.pathname + url.search)
@@ -478,7 +477,7 @@ export function registerAppointments(app, guest, services, requireAccountPolicy 
       [recipient, stateHash],
     )
     if (!pending) return back('invalid')
-    returnTo = pending.return_to
+    const returnTo = pending.return_to
 
     if (error || !code) {
       await pool.query(
@@ -491,6 +490,7 @@ export function registerAppointments(app, guest, services, requireAccountPolicy 
             ? 'write-denied'
             : 'denied'
           : 'invalid',
+        returnTo,
       )
     }
     let grant
@@ -506,9 +506,9 @@ export function registerAppointments(app, guest, services, requireAccountPolicy 
           'DELETE FROM appointment_calendar_authorizations WHERE recipient = $1 AND state_hash = $2',
           [recipient, stateHash],
         )
-        return back('write-denied')
+        return back('write-denied', returnTo)
       }
-      return back('failed')
+      return back('failed', returnTo)
     }
 
     const sealedToken = calendar.seal(grant.refreshToken, recipient)
@@ -534,8 +534,8 @@ export function registerAppointments(app, guest, services, requireAccountPolicy 
       }
       return result.rowCount
     })
-    if (!stored) return back('invalid')
-    return back(grant.canWrite ? 'write-connected' : 'connected')
+    if (!stored) return back('invalid', returnTo)
+    return back(grant.canWrite ? 'write-connected' : 'connected', returnTo)
   })
 
   app.post('/api/appointments/calendar/change', async (request, reply) => {

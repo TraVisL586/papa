@@ -297,7 +297,7 @@ export async function proposeCalendarEventDraft(params = {}) {
   const afterSnap = operation === 'cancel' ? null : normalizeSnapshot(params.after ?? params.draft)
 
   let proactive = params.proactive
-  let resolvedSubtitle = params.subtitle
+  const resolvedSubtitle = params.subtitle
   const canCheckFit =
     operation !== 'cancel' &&
     afterSnap &&

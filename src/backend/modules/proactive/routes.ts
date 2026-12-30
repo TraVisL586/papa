@@ -26,6 +26,7 @@ import {
   updatePolicy,
 } from './autonomy.ts'
 import { getCurrentBriefing, synthesizeBriefing } from './briefing.ts'
+import { getDecisionGateStatus } from './decision-gate.ts'
 import { evaluateMatchingGoals } from './goals.ts'
 import { ingestOsNotifications } from './os-notifications.ts'
 import {
@@ -86,6 +87,9 @@ export function registerProactiveModule(app: FastifyInstance, options: RegisterP
       reply.code(503).send({ code: 'proactive-unavailable' }),
     )
     app.patch('/api/proactive/ai-usage', async (_request, reply) =>
+      reply.code(503).send({ code: 'proactive-unavailable' }),
+    )
+    app.get('/api/proactive/decision-gate', async (_request, reply) =>
       reply.code(503).send({ code: 'proactive-unavailable' }),
     )
     return { sse: null }
@@ -416,6 +420,12 @@ export function registerProactiveModule(app: FastifyInstance, options: RegisterP
     reply.header('Cache-Control', 'no-store')
     const ownerId = resolveOwnerId(request, reply)
     return getOwnerRpdBudgetStatus(pool, ownerId)
+  })
+
+  app.get('/api/proactive/decision-gate', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    return getDecisionGateStatus(pool, ownerId)
   })
 
   app.get('/api/proactive/silent-log', async (request, reply) => {

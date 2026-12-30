@@ -7,7 +7,7 @@ import { emitLifeSignal } from './signal-bus.ts'
 
 // Deterministic privacy redaction patterns for OTP codes, auth tokens, and API secrets.
 const SECRET_TOKEN_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{8,}:[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
+  /\b(?:sk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9._-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{8,}:[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
 export const OTP_CONTEXT_RE =
   /((?:otp|mã\s*xác\s*(?:nhận|thực)|mã\s*bảo\s*mật|mã\s*đăng\s*nhập|mật\s*khẩu\s*tạm|code|passcode|pin|verification\s*code|2fa)[^\d]{0,16})(\d{4,8})\b/gi
 const STANDALONE_6DIGIT_RE = /\b(\d{6})\b/g

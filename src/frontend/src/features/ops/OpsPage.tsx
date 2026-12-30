@@ -4,6 +4,7 @@ import {
   deleteGoal,
   evaluateGoal,
   fetchAiUsageBudget,
+  fetchDecisionGateStatus,
   fetchGoals,
   fetchSilentLog,
   updateAiUsageBudget,
@@ -12,6 +13,7 @@ import {
 import type {
   AiUsageBudgetMode,
   AiUsageBudgetStatus,
+  DecisionGateStatus,
   GoalPriority,
   LifeDomain,
   SilentLogEntry,
@@ -113,11 +115,19 @@ const BILLING_TIER_LABEL: Record<AiUsageBudgetStatus['billingTier'], string> = {
   local: 'Local',
 }
 
+const GATE_STATUS_META: Record<DecisionGateStatus['status'], { label: string; tone: string }> = {
+  ready: { label: 'Sẵn sàng', tone: 'papa-pill-primary' },
+  degraded_cooldown: { label: 'Đang hạ nhiệt', tone: 'papa-pill-warn' },
+  unconfigured: { label: 'Chưa có key · Dự phòng', tone: '' },
+  disabled: { label: 'Đang tắt · Dự phòng', tone: '' },
+}
+
 export function OpsPage({ embedded = false }: { embedded?: boolean }) {
   const [jobs, setJobs] = useState<Job[]>()
   const [goals, setGoals] = useState<StandingGoal[]>([])
   const [silentLog, setSilentLog] = useState<SilentLogEntry[]>([])
   const [usage, setUsage] = useState<AiUsageBudgetStatus | null>(null)
+  const [decisionGate, setDecisionGate] = useState<DecisionGateStatus | null>(null)
   const [budgetModeInput, setBudgetModeInput] = useState<AiUsageBudgetMode>('auto')
   const [reqLimitInput, setReqLimitInput] = useState('900')
   const [spendLimitInput, setSpendLimitInput] = useState('1.00')
@@ -136,11 +146,12 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [response, goalList, silentEntries, usageStatus] = await Promise.all([
+      const [response, goalList, silentEntries, usageStatus, gateStatus] = await Promise.all([
         fetch('/api/ops/jobs', { signal }),
         fetchGoals().catch(() => [] as StandingGoal[]),
         fetchSilentLog(15).catch(() => [] as SilentLogEntry[]),
         fetchAiUsageBudget().catch(() => null),
+        fetchDecisionGateStatus().catch(() => null),
       ])
       if (response.ok) {
         const data: { jobs: Job[] } = await response.json()
@@ -150,6 +161,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
         setGoals(goalList)
         setSilentLog(silentEntries)
         setUsage(usageStatus)
+        setDecisionGate(gateStatus)
         if (usageStatus) {
           setBudgetModeInput(usageStatus.budgetMode)
           setReqLimitInput(String(usageStatus.dailyBudget))
@@ -486,6 +498,108 @@ export function OpsPage({ embedded = false }: { embedded?: boolean }) {
                   </p>
                 )}
               </details>
+            </section>
+          )}
+
+          {/* Stage-1 Decision Gate */}
+          {decisionGate && (
+            <section className="papa-card">
+              <header className="papa-card-head">
+                <div>
+                  <h2 className="papa-section-title">Cổng quyết định Stage-1 (Decision Gate)</h2>
+                  <p className="papa-card-desc">
+                    Lọc nhiễu, khóa L3 và định tuyến công cụ bằng{' '}
+                    <code className="papa-code">{decisionGate.model}</code> (0 output token); tự
+                    động dự phòng về Stage-2 khi chưa có key hoặc chạm giới hạn.
+                  </p>
+                </div>
+                <span
+                  className={`papa-pill papa-pill-mono ${GATE_STATUS_META[decisionGate.status].tone}`.trim()}
+                >
+                  {GATE_STATUS_META[decisionGate.status].label}
+                </span>
+              </header>
+
+              <div className="papa-kpi-grid papa-kpi-grid-2x2">
+                <div className="papa-kpi-tile">
+                  <span className="papa-kpi-label">Lượt Gate hôm nay</span>
+                  <strong className="papa-kpi-value">
+                    {decisionGate.totalCallsToday}/
+                    {decisionGate.dailyBudgetPerKey.toLocaleString('en-US')}
+                  </strong>
+                </div>
+                <div className="papa-kpi-tile">
+                  <span className="papa-kpi-label">Triage / Pre-Router</span>
+                  <strong className="papa-kpi-value">
+                    {decisionGate.triageCallsToday} / {decisionGate.routerCallsToday}
+                  </strong>
+                </div>
+                <div className="papa-kpi-tile">
+                  <span className="papa-kpi-label">Key khả dụng</span>
+                  <strong
+                    className="papa-kpi-value"
+                    data-tone={
+                      decisionGate.status === 'ready'
+                        ? 'primary'
+                        : decisionGate.status === 'degraded_cooldown'
+                          ? 'warn'
+                          : undefined
+                    }
+                  >
+                    {decisionGate.activeKeysCount} / {decisionGate.configuredKeysCount}
+                  </strong>
+                </div>
+                <div className="papa-kpi-tile">
+                  <span className="papa-kpi-label">Token vào (0 output)</span>
+                  <strong className="papa-kpi-value">
+                    {formatCompactTokens(decisionGate.inputTokensToday)}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="papa-progress">
+                <div className="papa-progress-head">
+                  <span>
+                    {decisionGate.model},{' '}
+                    {decisionGate.billingTier === 'paid' ? 'Trả phí' : 'Miễn phí'}
+                    {decisionGate.coolingDownKeysCount > 0
+                      ? `, ${decisionGate.coolingDownKeysCount} key đang hạ nhiệt`
+                      : ''}
+                  </span>
+                  <span className="papa-pill-mono">
+                    Reset lúc{' '}
+                    {new Date(decisionGate.resetAtUtcIso).toLocaleTimeString('vi-VN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      timeZone: 'Asia/Ho_Chi_Minh',
+                    })}{' '}
+                    VN
+                  </span>
+                </div>
+                <div className="papa-progress-track">
+                  <div
+                    className="papa-progress-fill"
+                    data-tone={
+                      decisionGate.status === 'degraded_cooldown'
+                        ? 'warn'
+                        : decisionGate.totalCallsToday /
+                              (decisionGate.dailyBudgetPerKey *
+                                Math.max(1, decisionGate.configuredKeysCount)) >=
+                            0.9
+                          ? 'danger'
+                          : 'primary'
+                    }
+                    style={{
+                      transform: `scaleX(${Math.min(
+                        1,
+                        decisionGate.totalCallsToday /
+                          (decisionGate.dailyBudgetPerKey *
+                            Math.max(1, decisionGate.configuredKeysCount)),
+                      )})`,
+                    }}
+                  />
+                </div>
+              </div>
             </section>
           )}
 

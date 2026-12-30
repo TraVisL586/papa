@@ -12,6 +12,7 @@ For product overview, quickstart, environment variables, and Interactive Demo Mo
 | Implementation contract, API/worker lifecycle & Git flow | [SPEC-TRIEN-KHAI.md](SPEC-TRIEN-KHAI.md) |
 | Multi-agent topology, Agent Home structure & source layout | [architecture/agent-home-design.md](architecture/agent-home-design.md) |
 | Agentic harness runtime, tool loops & guardrails | [architecture/agentic-harness.md](architecture/agentic-harness.md) |
+| Desktop OS companion, WinRT notifications & packaging | [architecture/desktop-os-architecture.md](architecture/desktop-os-architecture.md) |
 | Visual design system (**PA1 Atelier Ivory & Living Emerald**) | [../DESIGN.md](../DESIGN.md) · [../.agents/skills/papa-ui/SKILL.md](../.agents/skills/papa-ui/SKILL.md) |
 | Contributor & AI agent engineering guardrails | [../AGENTS.md](../AGENTS.md) · [../.agents/skills/papa-root-cause/SKILL.md](../.agents/skills/papa-root-cause/SKILL.md) |
 

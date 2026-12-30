@@ -7,6 +7,7 @@ import type {
   ChatConversationSummary,
   CreateOutboundChannel,
   CreateStandingGoal,
+  DecisionGateStatus,
   DemoScenarioId,
   DemoStatus,
   OutboundChannel,
@@ -311,6 +312,14 @@ export async function updateAiUsageBudget(
 
 export async function fetchRpdBudget(): Promise<RpdBudgetStatus | null> {
   return fetchAiUsageBudget()
+}
+
+export async function fetchDecisionGateStatus(): Promise<DecisionGateStatus | null> {
+  try {
+    return await jsonRequest<DecisionGateStatus>('/api/proactive/decision-gate')
+  } catch {
+    return null
+  }
 }
 
 export async function fetchChatConversations(): Promise<ChatConversationSummary[]> {
