@@ -91,6 +91,7 @@ const expectedMigrations = [
   '041_papa_v3_proactive_os.sql',
   '042_papa_v3_rpd_budget.sql',
   '043_papa_ai_usage_budget.sql',
+  '044_papa_decision_gate_usage.sql',
 ]
 
 // 1. Clean DB run + idempotency + --status verification against real migrations/
@@ -214,6 +215,17 @@ await withTempDatabase(async (dbUrl) => {
     [['prompt_tokens', 'completion_tokens', 'estimated_cost_usd']],
   )
   assert.equal(usageCols.length, 3)
+
+  // Verify migration 044 expanded llm_rpd_usage_purpose_check to accept triage_gate & chat_router
+  for (const purpose of ['triage_gate', 'chat_router']) {
+    await queryDb(
+      dbUrl,
+      `INSERT INTO llm_rpd_usage (owner_id, usage_date, provider, model_id, purpose, requests_count)
+       VALUES ('mig-044-probe', CURRENT_DATE, 'google-decisions', 'gemini-decision-2', $1, 1)`,
+      [purpose],
+    )
+  }
+  await queryDb(dbUrl, `DELETE FROM llm_rpd_usage WHERE owner_id = 'mig-044-probe'`)
 
   const { rows: v3Indexes } = await queryDb(
     dbUrl,

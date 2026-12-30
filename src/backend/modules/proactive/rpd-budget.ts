@@ -10,7 +10,8 @@ import type {
 import { DEFAULT_OPENROUTER_FREE_MODEL, resolveEnvFallbackMeta } from '../byok/providers.ts'
 import type { DbQueryable } from './signal-bus.ts'
 
-export type LlmRpdPurpose = 'chat' | 'triage_pass1' | 'triage_critic' | 'other'
+export type LlmRpdPurpose =
+  'chat' | 'triage_pass1' | 'triage_critic' | 'triage_gate' | 'chat_router' | 'other'
 
 type ModelPricingPerMillion = {
   inputUsd: number
@@ -18,6 +19,8 @@ type ModelPricingPerMillion = {
 }
 
 const REFERENCE_PRICING_PER_1M: readonly { match: string; price: ModelPricingPerMillion }[] = [
+  { match: 'gemini-3.5-flash-lite', price: { inputUsd: 0.1, outputUsd: 0.4 } },
+  { match: 'gemini-3.1-flash-lite', price: { inputUsd: 0.075, outputUsd: 0.3 } },
   { match: 'gemini-2.5-pro', price: { inputUsd: 1.25, outputUsd: 10.0 } },
   { match: 'gemini-2.5-flash', price: { inputUsd: 0.15, outputUsd: 0.6 } },
   { match: 'gpt-4.1-mini', price: { inputUsd: 0.4, outputUsd: 1.6 } },
@@ -41,6 +44,7 @@ export function estimateModelUsageCost(
   modelId: string | null | undefined,
   promptTokens = 0,
   completionTokens = 0,
+  env: NodeJS.ProcessEnv = process.env,
 ): { costUsd: number; billingTier: AiBillingTier; pricingEstimated: boolean } {
   const normProvider = provider.trim().toLowerCase()
   const normModel = (modelId ?? '').trim().toLowerCase()
@@ -49,6 +53,13 @@ export function estimateModelUsageCost(
 
   if (normProvider === 'ollama') {
     return { costUsd: 0, billingTier: 'local', pricingEstimated: false }
+  }
+  if (normProvider === 'google-decisions' || normModel.includes('gemini-decision-')) {
+    if (env.PAPA_DECISION_BILLING_TIER === 'paid') {
+      const costUsd = Number(((inTok * 0.1) / 1_000_000).toFixed(6))
+      return { costUsd, billingTier: 'paid', pricingEstimated: true }
+    }
+    return { costUsd: 0, billingTier: 'free', pricingEstimated: false }
   }
   if (normModel.endsWith(':free')) {
     return { costUsd: 0, billingTier: 'free', pricingEstimated: false }
@@ -219,6 +230,7 @@ export async function recordLlmRpdUsage(
     completionTokens?: number
     estimatedCostUsd?: number
     now?: Date
+    env?: NodeJS.ProcessEnv
   },
 ): Promise<void> {
   const usageDate = getUtcDateString(input.now ?? new Date())
@@ -235,7 +247,7 @@ export async function recordLlmRpdUsage(
     typeof input.estimatedCostUsd === 'number' && Number.isFinite(input.estimatedCostUsd)
       ? Math.max(0, Number(input.estimatedCostUsd.toFixed(6)))
       : inTok > 0 || outTok > 0
-        ? estimateModelUsageCost(input.provider, input.modelId, inTok, outTok).costUsd
+        ? estimateModelUsageCost(input.provider, input.modelId, inTok, outTok, input.env).costUsd
         : 0
 
   await db.query(
@@ -328,34 +340,43 @@ export async function getOwnerRpdBudgetStatus(
   ownerId: string,
   opts: { provider?: string; now?: Date; env?: NodeJS.ProcessEnv } = {},
 ): Promise<RpdBudgetStatus> {
+  const env = opts.env ?? process.env
   const now = opts.now ?? new Date()
   const usageDate = getUtcDateString(now)
-  const settings = await readOwnerBudgetSettings(db, ownerId, opts.env)
-  const activeMeta = await resolveActiveProviderMeta(db, ownerId, opts.env)
+  const settings = await readOwnerBudgetSettings(db, ownerId, env)
+  const activeMeta = await resolveActiveProviderMeta(db, ownerId, env)
+  const isDecisionsView = opts.provider === 'google-decisions'
   const provider = opts.provider ?? activeMeta.provider
-  const activeModel = activeMeta.modelId
-  const pricingMeta = estimateModelUsageCost(provider, activeModel, 0, 0)
+  const activeModel = isDecisionsView
+    ? env.PAPA_DECISION_MODEL?.trim() || 'gemini-decision-2'
+    : activeMeta.modelId
+  const pricingMeta = estimateModelUsageCost(provider, activeModel, 0, 0, env)
+  const includePaidDecisions = !opts.provider && env.PAPA_DECISION_BILLING_TIER === 'paid'
 
   const whereSql = opts.provider
     ? 'WHERE owner_id = $1 AND usage_date = $2::date AND provider = $3'
-    : 'WHERE owner_id = $1 AND usage_date = $2::date'
+    : includePaidDecisions
+      ? 'WHERE owner_id = $1 AND usage_date = $2::date'
+      : "WHERE owner_id = $1 AND usage_date = $2::date AND provider <> 'google-decisions'"
   const queryParams = opts.provider ? [ownerId, usageDate, opts.provider] : [ownerId, usageDate]
 
   const { rows } = await db.query<{
+    provider: string
     purpose: string
     total_req: number
     total_prompt_tokens: string | number
     total_completion_tokens: string | number
     total_cost_usd: string | number
   }>(
-    `SELECT purpose,
+    `SELECT provider,
+            purpose,
             COALESCE(SUM(requests_count), 0)::int AS total_req,
             COALESCE(SUM(prompt_tokens), 0)::bigint AS total_prompt_tokens,
             COALESCE(SUM(completion_tokens), 0)::bigint AS total_completion_tokens,
             COALESCE(SUM(estimated_cost_usd), 0)::numeric AS total_cost_usd
      FROM llm_rpd_usage
      ${whereSql}
-     GROUP BY purpose`,
+     GROUP BY provider, purpose`,
     queryParams,
   )
 
@@ -366,8 +387,12 @@ export async function getOwnerRpdBudgetStatus(
   let estimatedCostUsdToday = 0
   for (const row of rows) {
     const reqCount = Number(row.total_req) || 0
-    if (row.purpose === 'chat') chatUsedToday += reqCount
-    else backgroundUsedToday += reqCount
+    // Exclude high-volume Decisions API request counts from chat-model RPD budgets,
+    // while still rolling paid Decisions API tokens/cost into USD/token caps.
+    if (isDecisionsView || row.provider !== 'google-decisions') {
+      if (row.purpose === 'chat' || row.purpose === 'chat_router') chatUsedToday += reqCount
+      else backgroundUsedToday += reqCount
+    }
     promptTokensToday += Number(row.total_prompt_tokens) || 0
     completionTokensToday += Number(row.total_completion_tokens) || 0
     estimatedCostUsdToday += Number(row.total_cost_usd) || 0
@@ -376,8 +401,9 @@ export async function getOwnerRpdBudgetStatus(
   const totalTokensToday = promptTokensToday + completionTokensToday
   const roundedCost = Number(estimatedCostUsdToday.toFixed(6))
 
-  const chatReserve = Math.ceil((settings.dailyRequestLimit * settings.chatReservePct) / 100)
-  const remainingTotal = Math.max(0, settings.dailyRequestLimit - usedToday)
+  const dailyBudget = isDecisionsView ? 10_000 : settings.dailyRequestLimit
+  const chatReserve = Math.ceil((dailyBudget * settings.chatReservePct) / 100)
+  const remainingTotal = Math.max(0, dailyBudget - usedToday)
   // Protect interactive chat quota: background sweeps must leave chatReserve unused for chat.
   const unusedChatReserve = Math.max(0, chatReserve - chatUsedToday)
   const remainingBackground = Math.max(0, remainingTotal - unusedChatReserve)
@@ -414,9 +440,7 @@ export async function getOwnerRpdBudgetStatus(
   } else {
     canRunBackgroundSweep = remainingBackground > 0
     utilizationPct =
-      settings.dailyRequestLimit > 0
-        ? Math.min(999, Number(((usedToday / settings.dailyRequestLimit) * 100).toFixed(1)))
-        : 0
+      dailyBudget > 0 ? Math.min(999, Number(((usedToday / dailyBudget) * 100).toFixed(1))) : 0
   }
 
   return {
@@ -425,7 +449,7 @@ export async function getOwnerRpdBudgetStatus(
     usedToday,
     chatUsedToday,
     backgroundUsedToday,
-    dailyBudget: settings.dailyRequestLimit,
+    dailyBudget,
     chatReservePct: settings.chatReservePct,
     chatReserve,
     remainingBackground,

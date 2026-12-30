@@ -52,7 +52,7 @@ export function maskSecret(raw: string | null | undefined): string | null {
 }
 
 const SECRET_PATTERN =
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{8,}:[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
+  /\b(?:sk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9._-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{8,}:[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
 
 export function redactSecrets(
   text: string,

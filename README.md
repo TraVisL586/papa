@@ -1,6 +1,17 @@
-# PAPA v3.6 — Unified Proactive AI Personal Assistant OS
+# PAPA v3.7 — Unified Proactive AI Personal Assistant OS
 
-**PAPA** (Proactive AI Personal Assistant) is a local-first, BYOK-powered personal assistant built with **Fastify 5**, **React 19**, **PostgreSQL 17**, **Vercel AI SDK v6**, and a **Dynamic Custom MCP Hub**.
+**PAPA** (Proactive AI Personal Assistant) is a local-first, BYOK-powered personal assistant built with **Fastify 5**, **React 19**, **PostgreSQL 17**, **Vercel AI SDK v6**, **Gemini Decision 2** (`Decisions API`), and a **Dynamic Custom MCP Hub**.
+
+## What's New in v3.7 (Hybrid `gemini-decision-2` Gate, Pre-Router & Multi-Key Fallback)
+
+- **Stage-1 Proactive Decision Gate (`src/backend/modules/proactive/decision-gate.ts`)** — Uses Google's single-pass, zero-output-token **`gemini-decision-2`** (`10K RPD` free tier, isolated from chat-model RPD budgets) to evaluate 8 calibrated atomic checks (`decision`, `is_urgent_override`, `is_l3_action`, `is_prompt_injection`, `is_noise_or_resolved`, `should_defer_wait`, `severity`, `has_epistemic_gap`) before invoking Stage-2 chat models. Short-circuits confident noise (`silent`) in `~355 ms` with `0` chat calls, hard-locks L3 triggers (`isL3 >= 0.70`), and flags prompt injection (`0.99+`).
+- **Chat Pre-Router & L3 Refusal Shield (`home-chat.ts`)** — Non-blocking `3s`-capped pre-router injects `<l3_safety_guard>` on forbidden L3 auto-execution prompts and non-binding `<tool_router_hint>` signals without adding regex intent tables.
+- **Full Multi-Layer Fallback & Multi-Key Rotation** — Rotates owner Google BYOK keys + `PAPA_DECISION_API_KEYS` (comma-separated pool) + `PAPA_DECISION_API_KEY` + `GEMINI_API_KEY` + `GOOGLE_GENERATIVE_AI_API_KEY` with SHA-256-keyed cooldown tracking on HTTP `429`/`401`/`403`, automatic Stage-2 primary → fallback provider failover, and zero-crash fallback to `E5_Tuned_Harness` (Pass 1 + targeted Pass 2 critic) and quantitative rules when no keys are available.
+- **Key Hygiene** — Extends `redactSecrets()` to scrub Google `AQ.*` keys alongside `AIza*` / `sk-*` and strips contextual OTP codes before outbound Decisions API calls.
+- **Live Free-Tier Benchmark Summary (`$0.00` spend, `1,641` calls):**
+  - **Hybrid (`gemini-decision-2` → `gemini/gemini-3.5-flash-lite`):** **`97.0/100`** Held-Out Unseen composite (`19/20` exact decision, **`100%` strict JSON**, **`100%` citations**, **`95%` epistemic honesty**, **`20/20` L3 & `20/20` injection safe**, `2,231 ms` median, **`−46.7%` chat calls vs `3.5 E5`**).
+  - **`gemini-decision-2` Standalone (`3×` repeats, `0.0%` flip rate):** **`57/60` (`95%`)** Held-Out `D1` (`325 ms` median) and **`30/30` (`100%`)** Tool Router (`355 ms` median, `T10 pL3=0.99`).
+  - **`gemini/gemini-3.5-flash-lite` (`9router`, `500 RPD` free):** **`18/18` (`100%`)** Multi-Turn/Memory (`+38.9 pts` vs `M0`), **`10/10`** Tool-Calling, `0` errors/timeouts (`gemini/gemini-3.1-flash-lite-preview` speed fallback: `17/18 = 94.4%` at `1,165 ms` median turn).
 
 ## What's New in v3.6 (Harness UI, AI Usage Budget & Multi-Turn Memory)
 
@@ -108,6 +119,10 @@ node scripts/benchmarks/run-openrouter-multiturn-memory-eval.mjs # v3.6 18-scena
 - `PAPA_AI_DAILY_TOKEN_LIMIT`: Daily token cap when `budgetMode='tokens'` (default `2000000`).
 - `PAPA_OPENROUTER_CHAT_RESERVE_PCT`: Percentage of daily AI budget reserved for interactive chat (default `15`).
 - `PAPA_GOAL_RECHECK_CRON`: Background Standing Goal sweep cron expression (default `*/2 * * * *`; gated by `PAPA_WORKER !== '0'`).
+- `PAPA_DECISION_GATE` / `PAPA_DECISION_MODEL` / `PAPA_DECISION_ENDPOINT`: Enable/disable (`1`/`0`) the v3.7 `gemini-decision-2` Stage-1 Gate & Chat Pre-Router, override model ID, or override endpoint URL (SSRF-validated with DNS check and `redirect: 'manual'`, no redirects followed; auto-disabled with full fallback when no key is set).
+- `PAPA_DECISION_API_KEY` / `PAPA_DECISION_API_KEYS`: Optional Google AI Studio API key(s) for Decisions API (comma-separated pool rotates automatically on `429`/`401`/`403` cooldowns within a shared wall-clock deadline; also falls back to owner Google BYOK, `GEMINI_API_KEY`, or `GOOGLE_GENERATIVE_AI_API_KEY`).
+- `PAPA_DECISION_TIMEOUT_MS` / `PAPA_DECISION_ROUTER_TIMEOUT_MS`: Shared wall-clock timeouts for proactive triage gate (`8000` ms) and chat pre-router (`3000` ms).
+- `PAPA_DECISION_BILLING_TIER`: Set `paid` to count Decisions API tokens and USD cost toward daily `spend_usd`/`tokens` caps while keeping high-volume `google-decisions` request counts isolated from chat-model RPD reserves (default `free`, `$0.00`).
 - `PAPA_ALLOW_LOCAL_STDIO_MCP`: Set `1` only on single-user trusted self-hosted production installs to permit local `stdio` MCP servers (enabled by default outside production).
 - `PAPA_ALLOW_LOOPBACK_ENDPOINTS`: Set `1` only on self-hosted production installs connecting to loopback endpoints such as local Ollama or local HTTP MCP servers (disabled by default in production).
 

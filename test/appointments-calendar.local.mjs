@@ -955,6 +955,12 @@ test(
     process.env.GOOGLE_CALENDAR_TOKEN_KEY = randomBytes(32).toString('base64url')
     process.env.PAPA_VOICE_MODEL = 'test-live-model'
     process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-provider-value'
+    const prevDecisionGate = process.env.PAPA_DECISION_GATE
+    process.env.PAPA_DECISION_GATE = '0'
+    t.after(() => {
+      if (prevDecisionGate === undefined) delete process.env.PAPA_DECISION_GATE
+      else process.env.PAPA_DECISION_GATE = prevDecisionGate
+    })
     process.env.PAPA_VOICE_DAILY_LIMIT = '1'
     const vapid = webPush.generateVAPIDKeys()
     process.env.VAPID_PUBLIC_KEY = vapid.publicKey
@@ -1842,16 +1848,24 @@ test(
     process.env.PAPA_AI = '1'
     process.env.PAPA_AI_PROVIDER = 'google'
     process.env.PAPA_AI_MODEL = 'test-planner-model'
-    const draftTurn = await app.inject({
-      method: 'POST',
-      url: '/api/chat',
-      headers: { cookie },
-      payload: {
-        id: randomUUID(),
-        conversationId: randomUUID(),
-        message: 'Tạo cuộc hẹn tên Đọc sách tại thư viện',
-      },
-    })
+    const prevGateDraft = process.env.PAPA_DECISION_GATE
+    process.env.PAPA_DECISION_GATE = '0'
+    let draftTurn
+    try {
+      draftTurn = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { cookie },
+        payload: {
+          id: randomUUID(),
+          conversationId: randomUUID(),
+          message: 'Tạo cuộc hẹn tên Đọc sách tại thư viện',
+        },
+      })
+    } finally {
+      if (prevGateDraft === undefined) delete process.env.PAPA_DECISION_GATE
+      else process.env.PAPA_DECISION_GATE = prevGateDraft
+    }
     assert.ok(
       draftTurn.statusCode === 422 || draftTurn.statusCode === 502,
       `Expected byok-required (422) or mock model error (502) without configured LLM, got ${draftTurn.statusCode}`,
@@ -2868,16 +2882,24 @@ test(
     assert.equal(connected.headers.location, '/ca-nhan?calendar=connected')
 
     const inquiryConvId = randomUUID()
-    const inquiryTurn = await app.inject({
-      method: 'POST',
-      url: '/api/chat',
-      headers: { cookie },
-      payload: {
-        id: randomUUID(),
-        conversationId: inquiryConvId,
-        message: 'Hôm nay mình có lịch gì?',
-      },
-    })
+    const prevGateInquiry = process.env.PAPA_DECISION_GATE
+    process.env.PAPA_DECISION_GATE = '0'
+    let inquiryTurn
+    try {
+      inquiryTurn = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { cookie },
+        payload: {
+          id: randomUUID(),
+          conversationId: inquiryConvId,
+          message: 'Hôm nay mình có lịch gì?',
+        },
+      })
+    } finally {
+      if (prevGateInquiry === undefined) delete process.env.PAPA_DECISION_GATE
+      else process.env.PAPA_DECISION_GATE = prevGateInquiry
+    }
     assert.ok(
       inquiryTurn.statusCode === 422 || inquiryTurn.statusCode === 502,
       `Expected byok-required (422) or mock model error (502) without configured LLM, got ${inquiryTurn.statusCode}`,

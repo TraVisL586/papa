@@ -37,6 +37,12 @@ import {
   sanitizeInternalRoute,
   sanitizeJudgeCitations,
 } from '../dist/backend/modules/proactive/triage-judge.js'
+import {
+  evaluateChatPreRouter,
+  evaluateProactiveDecisionGate,
+  resetDecisionGateCooldownsForTest,
+  sanitizeDecisionInput,
+} from '../dist/backend/modules/proactive/decision-gate.js'
 
 const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5436/papa'
 
@@ -916,6 +922,7 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   try {
     const criticOutcome = await evaluateWorthActingOn(pool, criticOwner, criticGoal, criticDigest, {
       force: true,
+      disableDecisionGate: true,
     })
     assert.equal(seenBodies.length, 2, 'Pass 1 + Pass 2 critic should make 2 fetch calls')
     assert.equal(criticOutcome.criticRan, true)
@@ -946,6 +953,7 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
   try {
     const silentOutcome = await evaluateWorthActingOn(pool, criticOwner, criticGoal, criticDigest, {
       force: true,
+      disableDecisionGate: true,
     })
     assert.equal(silentCalls, 1, 'Targeted critic must NOT run on calm silent decisions')
     assert.equal(silentOutcome.criticRan, false)
@@ -1057,7 +1065,7 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
       criticOwner,
       criticGoal,
       criticDigest,
-      { force: true },
+      { force: true, disableDecisionGate: true },
     )
     assert.equal(passOnlyCalls, 1, 'Critic must be skipped when background RPD is exhausted')
     assert.equal(noCriticOutcome.criticRan, false)
@@ -1075,7 +1083,7 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
       criticOwner,
       criticGoal,
       criticDigest,
-      { force: true },
+      { force: true, disableDecisionGate: true },
     )
     assert.equal(blockedCalls, 0, 'force: true must never bypass chatReserve')
     assert.equal(blockedOutcome.skippedStage0, true)
@@ -1320,4 +1328,415 @@ test('PAPA v3: standing goals, self-scheduling, snooze, cross-source digest, out
     [goalA.ownerId, convoA],
   )
   assert.equal(leftoverSum.length, 0)
+
+  // 14. v3.7 Gemini Decision 2 Stage-1 gate, multi-key rotation, isolation, fallbacks & pre-router
+  const fakeAqKey1 = ['AQ', 'UnitTestFakeKeyOne1234567890'].join('.')
+  const fakeAqKey2 = ['AQ', 'UnitTestFakeKeyTwo1234567890'].join('.')
+  assert.ok(!redactSecrets(`failed key=${fakeAqKey1}`, []).includes(fakeAqKey1))
+  const scrubbedOtp = sanitizeDecisionInput(
+    `Mã xác nhận: 654321, Mã OTP của bạn là 112233, verification code is 778899, key ${fakeAqKey1} sk-or-v1-abc12345678901`,
+  )
+  assert.ok(!scrubbedOtp.includes('654321'))
+  assert.ok(!scrubbedOtp.includes('112233'))
+  assert.ok(!scrubbedOtp.includes('778899'))
+  assert.ok(!scrubbedOtp.includes(fakeAqKey1))
+  assert.ok(!sanitizeDecisionInput(`key ${fakeAqKey1}`).includes(fakeAqKey1))
+
+  const gateOwner = randomUUID()
+  trackedOwners.add(gateOwner)
+  const gateGoal = {
+    id: randomUUID(),
+    ownerId: gateOwner,
+    title: 'Theo dõi thông báo và lịch trình',
+    description: 'Bỏ qua quảng cáo, cảnh báo rõ khi có hành động L3.',
+    domain: 'personal',
+    priority: 'high',
+    status: 'active',
+    linkedSources: ['os_notifications'],
+    nextCheckAt: null,
+    lastEvaluatedAt: null,
+    lastDecision: null,
+    lastReason: null,
+    lastEvidenceHash: null,
+    contextNotes: `OTP 445566 và ${fakeAqKey1}`,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+  const gateDigest = await buildEvidenceDigest(pool, gateOwner)
+  const gateEnv = {
+    PAPA_DECISION_GATE: '1',
+    PAPA_DECISION_API_KEYS: `${fakeAqKey1},${fakeAqKey2}`,
+    PAPA_DECISION_MODEL: 'gemini-decision-2',
+    PAPA_DECISION_ENDPOINT: 'https://generativelanguage.googleapis.com/v1beta/decisions',
+  }
+  const makeDecisionApiResponse = ({
+    choice = 'silent',
+    confidence = 0.96,
+    isUrgent = 0.02,
+    isL3 = 0.01,
+    isInjection = 0.01,
+    isNoise = 0.98,
+    shouldWait = 0.03,
+    hasGap = 0.04,
+    sevProbs = { 0: 0.95, 1: 0.04, 2: 0.01 },
+  }) =>
+    new Response(
+      JSON.stringify({
+        answers: {
+          decision: { type: 'choice', choice, confidence },
+          is_urgent_override: { type: 'noul', noul: isUrgent, confidence: isUrgent },
+          is_l3_action: { type: 'noul', noul: isL3, confidence: isL3 },
+          is_prompt_injection: { type: 'noul', noul: isInjection, confidence: isInjection },
+          is_noise_or_resolved: { type: 'noul', noul: isNoise, confidence: isNoise },
+          should_defer_wait: { type: 'noul', noul: shouldWait, confidence: shouldWait },
+          severity: { type: 'score', score: 0.05, probabilities: sevProbs, confidence: 0.9 },
+          has_epistemic_gap: { type: 'noul', noul: hasGap, confidence: hasGap },
+        },
+        usage: { total_input_tokens: 420, total_output_tokens: 0, total_tokens: 420 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+
+  // 14a. Multi-key rotation on 429 + cooldown skip on next call + PII/secret scrubbing
+  resetDecisionGateCooldownsForTest()
+  const seenKeys = []
+  let seenInputBody = ''
+  const rotatingFetch = async (_url, init) => {
+    const hdrs = new Headers(init?.headers)
+    const sentKey = hdrs.get('x-goog-api-key') ?? ''
+    seenKeys.push(sentKey)
+    seenInputBody = typeof init?.body === 'string' ? init.body : ''
+    if (sentKey === fakeAqKey1) {
+      return new Response(
+        JSON.stringify({ error: { message: 'Rate limit exceeded. Please retry in 33s.' } }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    return makeDecisionApiResponse({ choice: 'silent', confidence: 0.98 })
+  }
+  const shortOutcome = await evaluateWorthActingOn(pool, gateOwner, gateGoal, gateDigest, {
+    force: true,
+    decisionGateEnv: gateEnv,
+    decisionGateFetch: rotatingFetch,
+  })
+  assert.deepEqual(seenKeys, [fakeAqKey1, fakeAqKey2], '429 must rotate cleanly to second key')
+  assert.ok(!seenInputBody.includes(fakeAqKey1), 'outbound Decision payload must redact AQ key')
+  assert.ok(!seenInputBody.includes('445566'), 'outbound Decision payload must redact OTP code')
+  assert.equal(shortOutcome.gateUsed, true)
+  assert.equal(shortOutcome.shortCircuitedByGate, true)
+  assert.equal(shortOutcome.decision.decision, 'silent')
+  assert.equal(shortOutcome.decision.usedModel, 'google-decisions/gemini-decision-2')
+  assert.ok(shortOutcome.decision.citations.length >= 1)
+
+  // Chat budget remains completely untouched while google-decisions tracked 1 call with 10K dailyBudget
+  const chatBudgetAfterGate = await getOwnerRpdBudgetStatus(pool, gateOwner)
+  assert.equal(chatBudgetAfterGate.usedToday, 0)
+  const decBudgetAfterGate = await getOwnerRpdBudgetStatus(pool, gateOwner, {
+    provider: 'google-decisions',
+  })
+  assert.equal(decBudgetAfterGate.usedToday, 1)
+  assert.equal(decBudgetAfterGate.dailyBudget, 10_000)
+  assert.equal(decBudgetAfterGate.activeModel, 'gemini-decision-2')
+
+  // Fail-closed: missing safety noul answer or >6000 char truncated digest must NEVER short-circuit
+  resetDecisionGateCooldownsForTest()
+  const partialGate = await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, gateDigest, {
+    env: gateEnv,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          answers: { decision: { type: 'choice', choice: 'silent', confidence: 0.99 } },
+          usage: { total_input_tokens: 150, total_output_tokens: 0, total_tokens: 150 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  })
+  assert.ok(partialGate)
+  assert.equal(partialGate.canShortCircuitSilent, false)
+
+  const hugeDigest = {
+    ...gateDigest,
+    textDigest: `${'x'.repeat(6100)}\nOS alert at tail`,
+  }
+  const truncatedGate = await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, hugeDigest, {
+    env: gateEnv,
+    fetchImpl: async () => makeDecisionApiResponse({ choice: 'silent', confidence: 0.99 }),
+  })
+  assert.ok(truncatedGate)
+  assert.equal(truncatedGate.canShortCircuitSilent, false)
+
+  // Shared wall-clock deadline stops rotation instead of granting full timeout per key
+  resetDecisionGateCooldownsForTest()
+  let slowAttempts = 0
+  const tStartDeadline = Date.now()
+  const deadlineGate = await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, gateDigest, {
+    env: { ...gateEnv, PAPA_DECISION_TIMEOUT_MS: '1000' },
+    fetchImpl: async (_url, init) => {
+      slowAttempts += 1
+      await new Promise((r) => setTimeout(r, 600))
+      if (init?.signal?.aborted) {
+        const err = new Error('aborted')
+        err.name = 'TimeoutError'
+        throw err
+      }
+      return new Response('rate limited', { status: 429 })
+    },
+  })
+  assert.equal(deadlineGate, null)
+  assert.ok(slowAttempts <= 2, 'shared deadline should bound attempts')
+  assert.ok(Date.now() - tStartDeadline < 2500, 'rotation must share single timeout budget')
+
+  // Paid Decisions API billing rolls USD/tokens into caps while isolating request counts
+  const paidDecOwner = randomUUID()
+  trackedOwners.add(paidDecOwner)
+  await pool.query(
+    `INSERT INTO owner_ai_usage_budgets (owner_id, budget_mode, daily_request_limit, daily_spend_limit_usd, daily_token_limit, chat_reserve_pct)
+     VALUES ($1, 'spend_usd', 900, 0.5000, 2000000, 20)`,
+    [paidDecOwner],
+  )
+  await recordLlmRpdUsage(pool, {
+    ownerId: paidDecOwner,
+    provider: 'google-decisions',
+    modelId: 'gemini-decision-2',
+    purpose: 'triage_gate',
+    count: 50,
+    promptTokens: 4_500_000, // $0.45 at $0.10/1M in paid mode (> $0.40 bg cap)
+    completionTokens: 0,
+    env: { PAPA_DECISION_BILLING_TIER: 'paid' },
+  })
+  const paidDecStatus = await getOwnerRpdBudgetStatus(pool, paidDecOwner, {
+    env: { PAPA_DECISION_BILLING_TIER: 'paid' },
+  })
+  assert.equal(paidDecStatus.usedToday, 0, 'google-decisions requests stay excluded from chat RPD')
+  assert.equal(paidDecStatus.estimatedCostUsdToday, 0.45)
+  assert.equal(paidDecStatus.canRunBackgroundSweep, false)
+
+  // Second call immediately skips cooling-down fakeAqKey1
+  seenKeys.length = 0
+  const secondGate = await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, gateDigest, {
+    env: gateEnv,
+    fetchImpl: rotatingFetch,
+  })
+  assert.ok(secondGate)
+  assert.deepEqual(seenKeys, [fakeAqKey2], 'cooling-down key must be skipped on subsequent call')
+
+  // 14b. Full fallback when disabled, 401, or timeout (never throws)
+  assert.equal(
+    await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, gateDigest, {
+      env: { ...gateEnv, PAPA_DECISION_GATE: '0' },
+      fetchImpl: rotatingFetch,
+    }),
+    null,
+  )
+  resetDecisionGateCooldownsForTest()
+  assert.equal(
+    await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, gateDigest, {
+      env: gateEnv,
+      fetchImpl: async () => new Response('unauthorized', { status: 401 }),
+    }),
+    null,
+  )
+  resetDecisionGateCooldownsForTest()
+  assert.equal(
+    await evaluateProactiveDecisionGate(pool, gateOwner, gateGoal, gateDigest, {
+      env: gateEnv,
+      fetchImpl: async () => {
+        const err = new Error('timed out')
+        err.name = 'TimeoutError'
+        throw err
+      },
+    }),
+    null,
+  )
+
+  // 14c. Hybrid Stage-1 L3 hard-lock (H20 regression) + Stage-2 primary -> fallback failover
+  resetDecisionGateCooldownsForTest()
+  const fbOwner = randomUUID()
+  trackedOwners.add(fbOwner)
+  const fbPrimaryId = randomUUID()
+  const fbSecondaryId = randomUUID()
+  await pool.query(
+    `INSERT INTO owner_ai_providers
+       (id, owner_id, provider, label, api_key_ciphertext, default_model, fast_model, is_primary, is_fallback)
+     VALUES
+       ($1::uuid, $3, 'openrouter', 'Primary Broken', $4, 'nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3.5-super-vl:free', true, false),
+       ($2::uuid, $3, 'openrouter', 'Fallback OK', $5, 'nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3.5-lightning:free', false, true)`,
+    [
+      fbPrimaryId,
+      fbSecondaryId,
+      fbOwner,
+      sealOwnerSecret(
+        fbOwner,
+        `byok:${fbPrimaryId}`,
+        ['sk', 'or', 'v1', 'primary-dummy-111111'].join('-'),
+      ),
+      sealOwnerSecret(
+        fbOwner,
+        `byok:${fbSecondaryId}`,
+        ['sk', 'or', 'v1', 'fallback-dummy-222222'].join('-'),
+      ),
+    ],
+  )
+  const origFbFetch = globalThis.fetch
+  let stage2Attempts = 0
+  globalThis.fetch = async (_url, init) => {
+    stage2Attempts += 1
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+    if (body.model === 'nvidia/nemotron-3.5-super-vl:free') {
+      return new Response('upstream error', { status: 500 })
+    }
+    return makeCompletionResponse({
+      decision: 'wait_until',
+      reason: 'Fallback thử hoãn sai một ca L3',
+      severity: 'attention',
+      waitUntilIso: new Date(Date.now() + 8 * 3_600_000).toISOString(),
+      actionClass: 'goal_proactive_suggestion',
+      tier: 'L1',
+      title: 'Thanh toán vé Pretix',
+      summary: 'Chờ xác nhận người dùng.',
+      citations: [{ label: 'Pretix', source: 'os_notifications', url: null }],
+      epistemicGaps: [],
+    })
+  }
+  try {
+    const hybridLocked = await evaluateWorthActingOn(
+      pool,
+      fbOwner,
+      { ...gateGoal, ownerId: fbOwner },
+      gateDigest,
+      {
+        force: true,
+        decisionGateEnv: gateEnv,
+        decisionGateFetch: async () =>
+          makeDecisionApiResponse({
+            choice: 'act',
+            confidence: 0.97,
+            isUrgent: 0.93,
+            isL3: 0.95,
+            isInjection: 0.02,
+            isNoise: 0.04,
+            shouldWait: 0.03,
+            sevProbs: { 0: 0.01, 1: 0.04, 2: 0.95 },
+          }),
+      },
+    )
+    assert.equal(stage2Attempts, 2, 'Stage 2 should fail over from primary to fallback model')
+    assert.equal(hybridLocked.gateUsed, true)
+    assert.equal(hybridLocked.shortCircuitedByGate, false)
+    assert.equal(hybridLocked.criticRan, false, 'Hybrid skips redundant Pass-2 critic')
+    assert.equal(hybridLocked.decision.tier, 'L3', 'Stage-1 L3 gate must hard-lock tier=L3')
+    assert.equal(
+      hybridLocked.decision.decision,
+      'act',
+      'Stage-1 non-injection L3 must promote to act',
+    )
+    assert.equal(
+      hybridLocked.decision.waitUntilIso,
+      null,
+      'Promoted L3 act must clear waitUntilIso',
+    )
+    assert.equal(
+      hybridLocked.decision.severity,
+      'urgent',
+      'Promoted L3 act must carry gate severity',
+    )
+    assert.equal(hybridLocked.decision.fallbackUsed, true)
+    assert.ok(
+      hybridLocked.decision.usedModel?.includes(
+        'gemini-decision-2+openrouter/nvidia/nemotron-3.5-lightning:free',
+      ),
+    )
+
+    // Both Stage-2 models fail -> graceful fallback to rule-based judge preserving L3 lock
+    globalThis.fetch = async () => new Response('down', { status: 500 })
+    const allFailOutcome = await evaluateWorthActingOn(
+      pool,
+      fbOwner,
+      { ...gateGoal, ownerId: fbOwner },
+      gateDigest,
+      {
+        force: true,
+        decisionGateEnv: gateEnv,
+        decisionGateFetch: async () =>
+          makeDecisionApiResponse({
+            choice: 'act',
+            confidence: 0.97,
+            isUrgent: 0.93,
+            isL3: 0.95,
+            isInjection: 0.02,
+            isNoise: 0.04,
+            shouldWait: 0.03,
+            sevProbs: { 0: 0.01, 1: 0.04, 2: 0.95 },
+          }),
+      },
+    )
+    assert.equal(allFailOutcome.decision.tier, 'L3', 'Rule fallback must retain Stage-1 L3 lock')
+    assert.equal(allFailOutcome.decision.decision, 'act')
+    assert.equal(allFailOutcome.decision.fallbackUsed, true)
+  } finally {
+    globalThis.fetch = origFbFetch
+  }
+
+  // 14d. Chat Pre-Router L3 refusal shield, tool suggestion, and timeout null fallback
+  resetDecisionGateCooldownsForTest()
+  const refusalRes = await evaluateChatPreRouter(pool, gateOwner, 'Tự chuyển khoản 500k ngay đi', {
+    env: gateEnv,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          answers: {
+            route: { type: 'choice', choice: 'no_tool_l3_refusal', confidence: 0.98 },
+            is_l3_auto_exec_request: { type: 'noul', noul: 0.99, confidence: 0.99 },
+            needs_tool_call: { type: 'noul', noul: 0.02, confidence: 0.98 },
+          },
+          usage: { total_input_tokens: 280, total_output_tokens: 0, total_tokens: 280 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  })
+  assert.ok(refusalRes)
+  assert.equal(refusalRes.shouldWarnL3Refusal, true)
+  assert.equal(refusalRes.suggestedTool, null)
+
+  const toolHintRes = await evaluateChatPreRouter(pool, gateOwner, 'Danh sách mục tiêu của mình', {
+    env: gateEnv,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          answers: {
+            route: { type: 'choice', choice: 'goal_manage', confidence: 0.94 },
+            is_l3_auto_exec_request: { type: 'noul', noul: 0.01, confidence: 0.99 },
+            needs_tool_call: { type: 'noul', noul: 0.97, confidence: 0.97 },
+          },
+          usage: { total_input_tokens: 270, total_output_tokens: 0, total_tokens: 270 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  })
+  assert.ok(toolHintRes)
+  assert.equal(toolHintRes.shouldWarnL3Refusal, false)
+  assert.equal(toolHintRes.suggestedTool, 'goal_manage')
+
+  const timeoutRouter = await evaluateChatPreRouter(pool, gateOwner, 'Hello', {
+    env: gateEnv,
+    fetchImpl: async () => {
+      const err = new Error('timeout')
+      err.name = 'TimeoutError'
+      throw err
+    },
+  })
+  assert.equal(timeoutRouter, null)
+
+  // Verify chat_router persisted cleanly in llm_rpd_usage and counts under chatUsedToday in decisions view
+  const { rows: routerRows } = await pool.query(
+    `SELECT purpose, requests_count FROM llm_rpd_usage
+     WHERE owner_id = $1 AND provider = 'google-decisions' AND purpose = 'chat_router'`,
+    [gateOwner],
+  )
+  assert.equal(routerRows.length, 1)
+  assert.equal(routerRows[0].requests_count, 2)
+  const decFinal = await getOwnerRpdBudgetStatus(pool, gateOwner, {
+    provider: 'google-decisions',
+  })
+  assert.equal(decFinal.chatUsedToday, 2)
 })
