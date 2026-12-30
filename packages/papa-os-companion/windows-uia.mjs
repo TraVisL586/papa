@@ -380,3 +380,161 @@ Start-Process $u
   }
   return { supported: false, ok: false, target: normalized }
 }
+
+const NOTIF_SECRET_RE =
+  /\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{8,}:[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._-]{12,}|(?:token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]{6,})\b/gi
+const NOTIF_OTP_CONTEXT_RE =
+  /((?:otp|mã\s*xác\s*(?:nhận|thực)|mã\s*bảo\s*mật|mã\s*đăng\s*nhập|mật\s*khẩu\s*tạm|code|passcode|pin|verification\s*code|2fa)[^\d]{0,16})(\d{4,8})\b/gi
+const NOTIF_6DIGIT_RE = /\b(\d{6})\b/g
+
+function redactNotificationField(raw) {
+  const input = String(raw ?? '')
+  return input
+    .replace(NOTIF_SECRET_RE, '[REDACTED_SECRET]')
+    .replace(NOTIF_OTP_CONTEXT_RE, '$1[REDACTED_OTP]')
+    .replace(NOTIF_6DIGIT_RE, '[REDACTED_OTP]')
+}
+
+/**
+ * L0 read-only Windows 11 toast/notification reader using WinRT UserNotificationListener.
+ * Applies strict on-device appAllowlist + groupKeywords filtering and OTP/token redaction
+ * before returning results. Note: empty `appAllowlist: []` matches all toast apps (prefer
+ * passing explicit allowlisted apps such as `["zalo", "messenger"]`). Never reads or automates
+ * Zalo Web sessions.
+ */
+export async function listOsNotifications({
+  appAllowlist = [],
+  groupKeywords = [],
+  limit = 20,
+} = {}) {
+  if (process.platform !== 'win32') {
+    return {
+      supported: false,
+      platform: process.platform,
+      accessStatus: 'unsupported_platform',
+      notifications: [],
+      message: 'Reading Windows notifications via UserNotificationListener requires Windows 10/11.',
+    }
+  }
+  const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20))
+  const apps = Array.isArray(appAllowlist)
+    ? appAllowlist.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+    : []
+  const keywords = Array.isArray(groupKeywords)
+    ? groupKeywords.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+    : []
+
+  const appsB64 = Buffer.from(JSON.stringify(apps), 'utf8').toString('base64')
+  const kwB64 = Buffer.from(JSON.stringify(keywords), 'utf8').toString('base64')
+
+  const script = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications, ContentType=WindowsRuntime]
+  $null = [Windows.UI.Notifications.NotificationKinds, Windows.UI.Notifications, ContentType=WindowsRuntime]
+  $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1'
+  })[0]
+  function AwaitWinRT($winRtTask, $resultType) {
+    $netTask = $asTaskGeneric.MakeGenericMethod($resultType).Invoke($null, @($winRtTask))
+    if (-not $netTask.Wait(5000)) {
+      throw 'WinRT timeout'
+    }
+    return $netTask.Result
+  }
+
+  $listener = [Windows.UI.Notifications.Management.UserNotificationListener]::Current
+  $status = AwaitWinRT ($listener.RequestAccessAsync()) ([Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus])
+  if ($status -ne 'Allowed') {
+    @{
+      supported = $true
+      platform = 'win32'
+      accessStatus = [string]$status
+      notifications = @()
+      message = 'Windows Notification Access is disabled. Enable it in Settings > Privacy & security > Notifications.'
+    } | ConvertTo-Json -Compress -Depth 4
+    exit 0
+  }
+
+  $rawApps = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${appsB64}')) | ConvertFrom-Json
+  $rawKws = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${kwB64}')) | ConvertFrom-Json
+  $notifs = AwaitWinRT ($listener.GetNotificationsAsync([Windows.UI.Notifications.NotificationKinds]::Toast)) ([System.Collections.Generic.IReadOnlyList[Windows.UI.Notifications.UserNotification]])
+  $items = New-Object System.Collections.Generic.List[object]
+
+  foreach ($n in $notifs) {
+    if ($items.Count -ge ${safeLimit}) { break }
+    $appName = ''
+    try { $appName = [string]$n.AppInfo.DisplayInfo.DisplayName } catch { $appName = 'Unknown' }
+    $texts = New-Object System.Collections.Generic.List[string]
+    try {
+      $bindings = $n.Notification.Visual.Bindings
+      foreach ($b in $bindings) {
+        foreach ($t in $b.GetTextElements()) {
+          if ($t.Text) { $texts.Add([string]$t.Text) }
+        }
+      }
+    } catch {}
+    $title = if ($texts.Count -gt 0) { $texts[0] } else { '' }
+    $body = if ($texts.Count -gt 1) { ($texts[1..($texts.Count - 1)] -join ' ') } else { '' }
+    $appLower = $appName.ToLowerInvariant()
+    $combinedLower = ($title + ' ' + $body).ToLowerInvariant()
+
+    if ($rawApps.Count -gt 0) {
+      $appHit = $false
+      foreach ($a in $rawApps) { if ($appLower.Contains([string]$a)) { $appHit = $true; break } }
+      if (-not $appHit) { continue }
+    }
+    if ($rawKws.Count -gt 0) {
+      $kwHit = $false
+      foreach ($k in $rawKws) { if ($combinedLower.Contains([string]$k)) { $kwHit = $true; break } }
+      if (-not $kwHit) { continue }
+    }
+
+    $items.Add(@{
+      appName = $appName
+      title = $title
+      bodyPreview = if ($body.Length -gt 500) { $body.Substring(0, 500) } else { $body }
+      receivedAt = $n.CreationTime.UtcDateTime.ToString('o')
+    })
+  }
+
+  @{
+    supported = $true
+    platform = 'win32'
+    accessStatus = 'Allowed'
+    count = $items.Count
+    notifications = $items
+  } | ConvertTo-Json -Compress -Depth 5
+} catch {
+  @{
+    supported = $true
+    platform = 'win32'
+    accessStatus = 'error'
+    notifications = @()
+    error = $_.Exception.Message
+  } | ConvertTo-Json -Compress -Depth 4
+}
+`
+
+  const raw = await runPowerShellJson(script, 10_000)
+  if (!raw) {
+    return {
+      supported: true,
+      platform: 'win32',
+      accessStatus: 'error',
+      notifications: [],
+      error: 'No response from WinRT UserNotificationListener bridge.',
+    }
+  }
+  const safeList = Array.isArray(raw.notifications)
+    ? raw.notifications.map((n) => ({
+        appName: String(n.appName ?? 'Unknown').slice(0, 120),
+        title: redactNotificationField(n.title).slice(0, 200),
+        bodyPreview: redactNotificationField(n.bodyPreview).slice(0, 500),
+        receivedAt: n.receivedAt ?? new Date().toISOString(),
+      }))
+    : []
+  return { ...raw, count: safeList.length, notifications: safeList }
+}

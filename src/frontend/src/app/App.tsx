@@ -20,6 +20,7 @@ import { AppLink, navigate, useGlobalSpaLinkInterceptor, useRoute } from './rout
 import { AppShell } from './AppShell'
 import { CommandBar } from './CommandBar'
 import './app.css'
+import '../styles/papa-harness.css'
 
 const StudyCanvas = lazy(() =>
   import('../features/study/StudyCanvas').then((m) => ({ default: m.StudyCanvas })),
@@ -107,7 +108,8 @@ function AppContent() {
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme)
   const [commandOpen, setCommandOpen] = useState(false)
   const [ambientOpen, setAmbientOpen] = useState(false)
-  const [activeCanvas, setActiveCanvas] = useState<CanvasTab>('study')
+  const [activeCanvas, setActiveCanvas] = useState<Exclude<CanvasTab, 'briefing'>>('study')
+  const [activeWorkbenchTab, setActiveWorkbenchTab] = useState<CanvasTab | null>(null)
   const [briefingState, setBriefingState] = useState<SignalSeverity>('calm')
   const [pendingCount, setPendingCount] = useState(0)
   const [demoMode, setDemoMode] = useState(false)
@@ -199,15 +201,35 @@ function AppContent() {
     void import('../shared/proactive/api').then(({ runDemoScenario }) =>
       runDemoScenario(id).then(() => {
         window.dispatchEvent(new Event('papa:briefing-refresh'))
+        window.dispatchEvent(new Event('papa:goals-refresh'))
+        window.dispatchEvent(new Event('papa:conversations-refresh'))
         window.dispatchEvent(new Event('papa:attention-refresh'))
         window.dispatchEvent(new Event('papa:study-refresh'))
         window.dispatchEvent(new Event('papa:expenses-refresh'))
         window.dispatchEvent(new Event('papa:calendar-refresh'))
+        window.dispatchEvent(new Event('papa:outbound-refresh'))
+        window.dispatchEvent(new Event('papa:ai-usage-refresh'))
         navigate('/')
-        if (id === 'study-calendar-triage') setActiveCanvas('study')
-        else if (id === 'expense-budget-guard') setActiveCanvas('expenses')
-        else if (id === 'mcp-hitl-safety') setActiveCanvas('hub')
-        else if (id === 'adaptive-watcher-memory') setActiveCanvas('ops')
+        const nextCanvas =
+          id === 'study-calendar-triage'
+            ? 'study'
+            : id === 'expense-budget-guard'
+              ? 'expenses'
+              : id === 'mcp-hitl-safety'
+                ? 'hub'
+                : id === 'adaptive-watcher-memory'
+                  ? 'ops'
+                  : null
+        if (nextCanvas) {
+          setActiveCanvas(nextCanvas)
+          window.setTimeout(
+            () =>
+              window.dispatchEvent(
+                new CustomEvent('papa:select-canvas', { detail: { tab: nextCanvas } }),
+              ),
+            0,
+          )
+        }
       }),
     )
   }, [])
@@ -293,6 +315,7 @@ function AppContent() {
         account={session.account}
         activeCanvas={activeCanvas}
         onSelectCanvas={setActiveCanvas}
+        onWorkbenchChange={setActiveWorkbenchTab}
         onBriefingChange={handleBriefingChange}
         chatNode={
           <ChatHome
@@ -376,6 +399,15 @@ function AppContent() {
       ambientOpen={ambientOpen}
       onToggleAmbient={() => setAmbientOpen((prev) => !prev)}
       onCloseAmbient={() => setAmbientOpen(false)}
+      activeConversationId={homeConversationId}
+      activeWorkbenchTab={activeWorkbenchTab}
+      demoSlot={
+        isDemoAccount ? (
+          <Suspense fallback={null}>
+            <DemoMissionDrawer sidebar onSelectCanvas={setActiveCanvas} />
+          </Suspense>
+        ) : undefined
+      }
     >
       <Suspense
         fallback={
@@ -397,12 +429,6 @@ function AppContent() {
         onSelectCanvas={setActiveCanvas}
         onRunDemoScenario={isDemoAccount ? handleDemoScenario : undefined}
       />
-
-      {isDemoAccount && (
-        <Suspense fallback={null}>
-          <DemoMissionDrawer onSelectCanvas={setActiveCanvas} />
-        </Suspense>
-      )}
 
       {session.account && (
         <OnboardingPermissions

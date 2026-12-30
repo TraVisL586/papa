@@ -95,17 +95,32 @@ test(
     )
 
     const conversationId = randomUUID()
-    // Without BYOK configured, unified /api/chat returns explicit 422 byok-required.
-    assert.equal(
-      (
-        await request(
-          '/api/chat',
-          { id: randomUUID(), conversationId, message: 'Họp lúc mấy giờ?' },
-          second,
-        )
-      ).statusCode,
-      422,
-    )
+    // Without BYOK or env fallback configured, unified /api/chat returns explicit 422 byok-required.
+    const savedKeys = {
+      OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+      GOOGLE_GENERATIVE_AI_API_KEY: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+      AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY,
+      PAPA_AI_MODEL: process.env.PAPA_AI_MODEL,
+    }
+    for (const key of Object.keys(savedKeys)) delete process.env[key]
+    try {
+      assert.equal(
+        (
+          await request(
+            '/api/chat',
+            { id: randomUUID(), conversationId, message: 'Họp lúc mấy giờ?' },
+            second,
+          )
+        ).statusCode,
+        422,
+      )
+    } finally {
+      for (const [key, val] of Object.entries(savedKeys)) {
+        if (val !== undefined) process.env[key] = val
+      }
+    }
 
     // Logout revokes only the logged-out session token.
     assert.equal((await request('/api/auth/logout', {}, first)).statusCode, 204)

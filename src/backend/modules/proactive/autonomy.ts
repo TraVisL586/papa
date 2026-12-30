@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
   ACTION_CLASS_CATALOG,
+  ActionReceiptSchema,
+  ActionSnoozeRequestSchema,
   ActionStatusSchema,
   AutonomyModeSchema,
   AutonomyTierSchema,
@@ -12,6 +14,7 @@ import {
   UpdateAutonomyRequestSchema,
   isHardLockedActionClass,
   type ActionLedgerItem,
+  type ActionReceipt,
   type AutonomyMode,
   type AutonomyPolicy,
   type AutonomyTier,
@@ -366,6 +369,58 @@ type ActionLedgerRow = {
   updated_at: Date
 }
 
+export function buildReceiptForAction(
+  row: ActionLedgerRow,
+  now = new Date(),
+): ActionReceipt | null {
+  if (row.status !== 'applied') return null
+  const fp =
+    row.forward_payload && typeof row.forward_payload === 'object' ? row.forward_payload : {}
+  const up = row.undo_payload && typeof row.undo_payload === 'object' ? row.undo_payload : {}
+  const isL3 = row.tier === 'L3' || isHardLockedAction(row.action_class)
+  const canUndo =
+    !isL3 &&
+    Boolean(row.undo_payload) &&
+    (!row.undo_expires_at || row.undo_expires_at.getTime() > now.getTime())
+  const rawReceipt = ActionReceiptSchema.safeParse(fp.receipt ?? up.receipt)
+  if (rawReceipt.success) return rawReceipt.data
+
+  const summaryLines = Array.isArray(fp.receiptSummary)
+    ? fp.receiptSummary
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .slice(0, 3)
+        .map((label) => ({ label }))
+    : []
+
+  const undoLine = isL3
+    ? 'Xác nhận trực tiếp L3 (không hoàn tác tự động)'
+    : canUndo
+      ? 'Có thể hoàn tác trong 24 giờ'
+      : row.undo_payload && row.undo_expires_at && row.undo_expires_at.getTime() <= now.getTime()
+        ? 'Cửa sổ hoàn tác 24 giờ đã hết'
+        : 'Không có dữ liệu hoàn tác tự động'
+
+  const lines =
+    summaryLines.length > 0
+      ? summaryLines
+      : [
+          {
+            label: `Đã áp dụng lúc ${new Date(row.executed_at ?? row.updated_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })}`,
+          },
+          {
+            label: `Nguồn: ${row.source_label}${row.target_route ? ' · Mở trang chi tiết' : ''}`,
+            url: row.target_route ?? null,
+          },
+          { label: undoLine },
+        ]
+
+  return {
+    statusLabel: row.tier === 'L2' ? 'Đã tự xử lý' : 'Đã thực thi',
+    lines: lines.slice(0, 3),
+    traceUrl: '/hoat-dong-nen',
+  }
+}
+
 export function mapActionRow(row: ActionLedgerRow, now = new Date()): ActionLedgerItem {
   const tier = AutonomyTierSchema.parse(row.tier)
   const status = ActionStatusSchema.parse(row.status)
@@ -399,6 +454,7 @@ export function mapActionRow(row: ActionLedgerRow, now = new Date()): ActionLedg
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     canUndo,
+    receipt: buildReceiptForAction(row, now),
   }
 }
 
@@ -1367,5 +1423,128 @@ export async function batchApproveActions(
     })
 
     return { approved, promotionOffers }
+  })
+}
+
+export async function snoozeAction(
+  pool: Pool,
+  ownerId: string,
+  id: string,
+  rawOpts: { waitUntilIso?: string; minutes?: number; reason?: string } = {},
+  idempotencyKey?: string | null,
+): Promise<{ action: ActionLedgerItem; waitUntilIso: string; idempotent?: boolean }> {
+  const parsed = ActionSnoozeRequestSchema.safeParse(rawOpts)
+  if (!parsed.success) {
+    throw new AutonomyError(400, 'invalid-snooze', 'Thời gian nhắc lại không hợp lệ.')
+  }
+  const waitUntilMs = parsed.data.waitUntilIso
+    ? Date.parse(parsed.data.waitUntilIso)
+    : Date.now() + (parsed.data.minutes ?? 120) * 60_000
+  if (!Number.isFinite(waitUntilMs) || waitUntilMs <= Date.now() + 60_000) {
+    throw new AutonomyError(
+      400,
+      'invalid-snooze-time',
+      'Thời điểm nhắc lại phải nằm trong tương lai (ít nhất 1 phút).',
+    )
+  }
+  const waitUntilIso = new Date(waitUntilMs).toISOString()
+  const cleanKey = idempotencyKey?.trim().slice(0, 128) || null
+
+  return transaction(pool, async (client: PoolClient) => {
+    const {
+      rows: [row],
+    } = await client.query<ActionLedgerRow>(
+      `SELECT id, owner_id, signal_id, action_class, tier, status, risk_level, title, summary,
+         why_now, source_label, target_route, forward_payload, undo_payload, undo_expires_at,
+         executed_at, undone_at, created_at, updated_at
+       FROM proactive_action_ledger
+       WHERE id = $1::uuid AND owner_id = $2
+       FOR UPDATE`,
+      [id, ownerId],
+    )
+    if (!row) {
+      throw new AutonomyError(404, 'action-not-found', 'Không tìm thấy đề xuất hành động.')
+    }
+    const existingFp =
+      row.forward_payload && typeof row.forward_payload === 'object' ? row.forward_payload : {}
+    if (
+      cleanKey &&
+      existingFp.snoozeIdempotencyKey === cleanKey &&
+      typeof existingFp.snoozedUntil === 'string'
+    ) {
+      return {
+        action: mapActionRow(row),
+        waitUntilIso: existingFp.snoozedUntil,
+        idempotent: true,
+      }
+    }
+    if (row.status !== 'prepared') {
+      throw new AutonomyError(
+        409,
+        'action-not-snoozable',
+        `Chỉ có thể tạm hoãn đề xuất đang chờ (hiện tại: "${row.status}").`,
+      )
+    }
+
+    const nextForward = {
+      ...existingFp,
+      snoozedUntil: waitUntilIso,
+      ...(cleanKey ? { snoozeIdempotencyKey: cleanKey } : {}),
+      ...(parsed.data.reason ? { snoozeReason: parsed.data.reason } : {}),
+    }
+
+    const {
+      rows: [updated],
+    } = await client.query<ActionLedgerRow>(
+      `UPDATE proactive_action_ledger
+       SET forward_payload = $3::jsonb,
+           updated_at = now()
+       WHERE id = $1::uuid AND owner_id = $2 AND status = 'prepared'
+       RETURNING id, owner_id, signal_id, action_class, tier, status, risk_level, title, summary,
+         why_now, source_label, target_route, forward_payload, undo_payload, undo_expires_at,
+         executed_at, undone_at, created_at, updated_at`,
+      [id, ownerId, JSON.stringify(nextForward)],
+    )
+    if (!updated) {
+      throw new AutonomyError(
+        409,
+        'action-stale',
+        'Đề xuất đã thay đổi trạng thái trước khi tạm hoãn.',
+      )
+    }
+
+    const goalId = typeof existingFp.goalId === 'string' ? existingFp.goalId : null
+    if (isUuid(goalId)) {
+      const {
+        rows: [hasGoals],
+      } = await client.query<{ ok: boolean }>(
+        "SELECT to_regclass('public.standing_goals') IS NOT NULL AS ok",
+      )
+      if (hasGoals?.ok) {
+        await client.query(
+          `UPDATE standing_goals
+           SET next_check_at = $3::timestamptz,
+               last_decision = 'wait_until',
+               last_reason = $4,
+               updated_at = now()
+           WHERE id = $1::uuid AND owner_id = $2`,
+          [
+            goalId,
+            ownerId,
+            waitUntilIso,
+            parsed.data.reason ?? `Người dùng tạm hoãn đề xuất đến ${waitUntilIso}`,
+          ],
+        )
+      }
+    }
+
+    const action = mapActionRow(updated)
+    await notifyOwnerEvent(client, ownerId, 'action', {
+      actionId: action.id,
+      title: action.title,
+      payload: { status: action.status, snoozedUntil: waitUntilIso },
+    })
+
+    return { action, waitUntilIso, idempotent: false }
   })
 }

@@ -12,6 +12,13 @@ type WatcherItem = {
   runCount: number
 }
 
+const SOURCE_NAMES: Record<WatcherItem['sourceKind'], string> = {
+  study_ics: 'Lịch học .ics',
+  expenses: 'Chi tiêu & hóa đơn',
+  calendar: 'Lịch hẹn',
+  mcp_tool: 'MCP tool',
+}
+
 export function WatchersPanel() {
   const [watchers, setWatchers] = useState<WatcherItem[]>([])
   const [name, setName] = useState('')
@@ -103,27 +110,28 @@ export function WatchersPanel() {
   }
 
   return (
-    <section className="panel" style={{ display: 'grid', gap: '10px', marginBottom: '16px' }}>
-      <header>
-        <h2 style={{ margin: 0, fontSize: '1.08rem' }}>Proactive Watchers tùy chỉnh</h2>
-        <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: '0.84rem' }}>
-          Tự định nghĩa tác vụ theo dõi chạy nền (L0–L1) trên lịch học .ics, ngân sách, lịch hẹn
-          hoặc công cụ MCP chỉ-đọc. Mọi cảnh báo đi qua Attention Gate &amp; Giờ yên lặng.
-        </p>
+    <section className="papa-card">
+      <header className="papa-card-head">
+        <div>
+          <h2 className="papa-section-title">Proactive Watchers tùy chỉnh ({watchers.length})</h2>
+          <p className="papa-card-desc">
+            Tác vụ theo dõi định kỳ (L0–L1) trên lịch học .ics, ngân sách, lịch hẹn hoặc MCP
+            chỉ-đọc. Mọi cảnh báo đi qua Attention Gate &amp; Giờ yên lặng.
+          </p>
+        </div>
       </header>
 
-      <form
-        onSubmit={(e) => void createWatcher(e)}
-        style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: '8px' }}
-      >
+      <form className="papa-form-inline" onSubmit={(e) => void createWatcher(e)}>
         <input
           type="text"
           required
+          aria-label="Tên watcher"
           placeholder="Tên watcher (vd: Nhắc deadline 48h)"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         <select
+          aria-label="Nguồn dữ liệu"
           value={sourceKind}
           onChange={(e) => setSourceKind(e.target.value as 'study_ics' | 'expenses' | 'calendar')}
         >
@@ -135,6 +143,7 @@ export function WatchersPanel() {
           type="number"
           min={5}
           max={10080}
+          aria-label="Chu kỳ phút"
           value={intervalMinutes}
           onChange={(e) => setIntervalMinutes(e.target.value)}
           placeholder="Phút"
@@ -145,37 +154,30 @@ export function WatchersPanel() {
       </form>
 
       {message && (
-        <p role="status" style={{ margin: 0, color: 'var(--primary)' }}>
+        <p role="status" className="papa-alert papa-alert-success">
           {message}
         </p>
       )}
 
-      {watchers.length > 0 && (
-        <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '6px' }}>
+      {watchers.length === 0 ? (
+        <p className="papa-empty">Chưa có Watcher tùy chỉnh nào.</p>
+      ) : (
+        <ul className="papa-list">
           {watchers.map((w) => (
-            <li
-              key={w.id}
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '10px',
-                padding: '8px 10px',
-                border: '1px solid var(--border)',
-                borderRadius: '8px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <div>
-                <strong>{w.name}</strong>{' '}
-                <small style={{ color: 'var(--muted)' }}>
-                  ({w.sourceKind} · mỗi {w.intervalMinutes}p · {w.enabled ? 'Bật' : 'Tắt'})
-                </small>
-                {w.lastSummary && (
-                  <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>{w.lastSummary}</div>
-                )}
+            <li key={w.id} className="papa-row">
+              <div className="papa-row-main">
+                <div className="papa-row-title">
+                  <strong>{w.name}</strong>
+                  <span className="papa-pill">{SOURCE_NAMES[w.sourceKind]}</span>
+                  <span
+                    className={`papa-pill papa-pill-mono ${w.enabled ? 'papa-pill-primary' : ''}`}
+                  >
+                    {w.enabled ? `Mỗi ${w.intervalMinutes}p` : 'Tạm dừng'}
+                  </span>
+                </div>
+                {w.lastSummary && <span className="papa-row-sub">{w.lastSummary}</span>}
               </div>
-              <div style={{ display: 'flex', gap: '6px' }}>
+              <div className="papa-row-actions">
                 <button
                   type="button"
                   className="secondary"

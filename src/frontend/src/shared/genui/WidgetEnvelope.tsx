@@ -63,7 +63,7 @@ export function WidgetEnvelope({
             )}
             {widget.caseRef && !hideCaseRef && (
               <a className="genui-case-link" href={widget.caseRef.path}>
-                Mở hồ sơ →
+                Mở hồ sơ
               </a>
             )}
           </div>

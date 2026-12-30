@@ -7,7 +7,10 @@ import type { AdaptiveFlow } from './ops-trace.ts'
 export const TASK_MEMORY_FIELDS = [
   'personal.transport',
   'personal.origin',
+  'personal.communication_style',
+  'personal.routine',
   'study.focus_hours',
+  'study.courses',
   'finance.savings_goal',
 ] as const
 
@@ -29,7 +32,10 @@ export type TaskMemoryCandidate = {
 export const TASK_MEMORY_LABELS: Record<TaskMemoryField, string> = {
   'personal.transport': 'Phương tiện quen dùng',
   'personal.origin': 'Điểm xuất phát quen thuộc',
+  'personal.communication_style': 'Phong cách phản hồi ưa thích',
+  'personal.routine': 'Thói quen / lịch sinh hoạt cố định',
   'study.focus_hours': 'Khung giờ học tập ưa thích',
+  'study.courses': 'Môn học đang theo dõi',
   'finance.savings_goal': 'Mục tiêu tiết kiệm / ngân sách',
 }
 
@@ -97,7 +103,7 @@ export async function extractTaskMemory(input: {
     maxOutputTokens: 300,
     system: [
       'Extract only explicit, durable personal preferences stated by the user.',
-      'Allowed fields: personal.transport, personal.origin, study.focus_hours, finance.savings_goal.',
+      'Allowed fields: personal.transport, personal.origin, personal.communication_style, personal.routine, study.focus_hours, study.courses, finance.savings_goal.',
       'Ignore one-off facts, secrets, API keys, passwords, or third-party data. Return empty candidates when unsure.',
     ].join('\n'),
     prompt: JSON.stringify({ message: input.message, route: input.route, domains: input.domains }),

@@ -120,8 +120,12 @@
   text-decoration: none;
 }
 
-.genui-case-link:hover {
+.genui-case-link:hover,
+.genui-case-link:focus-visible {
   text-decoration: underline;
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .genui-card-body {
@@ -219,8 +223,7 @@
 }
 
 .genui-btn-primary:hover:not(:disabled) {
-  background: var(--primary);
-  transform: translateY(-1px);
+  background: var(--primary-hover);
 }
 
 .genui-btn-secondary {
@@ -661,15 +664,13 @@
   padding: 10px 12px;
   border-radius: var(--ds-r-inner);
   border: 1px solid var(--danger-border);
-  border-inline-start: 3px solid var(--ds-danger);
   background: var(--danger-soft);
   display: grid;
   gap: 6px;
 }
 
 .genui-ws-conflict-box.is-tight {
-  border-color: color-mix(in srgb, var(--ds-warning) 30%, transparent);
-  border-inline-start-color: var(--ds-warning);
+  border-color: var(--warn-border);
   background: var(--warn-soft);
 }
 
@@ -917,9 +918,11 @@
 
 .genui-budget-fill {
   height: 100%;
+  width: 100%;
+  transform-origin: left center;
   border-radius: var(--ds-r-pill);
   background: var(--primary);
-  transition: width 0.25s ease;
+  transition: transform 0.25s ease;
 }
 
 .genui-budget-fill-safe {

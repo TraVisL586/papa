@@ -29,6 +29,11 @@ const v2OwnerTables = [
   'recurring_bills',
   'monthly_budgets',
   'proactive_watchers',
+  'standing_goals',
+  'outbound_channels',
+  'os_notification_events',
+  'llm_rpd_usage',
+  'owner_ai_usage_budgets',
 ] as const
 const recipientTables = [
   'agent_conversation_summaries',
@@ -91,12 +96,15 @@ export async function completeAccountPolicy(pool: Pool, accountId: string) {
   })
 }
 
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export async function memoryGrant(
   db: Pool | PoolClient,
   owner: string,
   requireAccount: boolean,
   lock = false,
 ) {
+  if (!uuidRe.test(owner)) return requireAccount ? null : 'guest'
   if (lock) {
     const {
       rows: [guard],
@@ -128,6 +136,8 @@ export async function allowMemory(
   lock = false,
   expected?: string,
 ) {
+  if (!uuidRe.test(owner))
+    return expected === undefined ? !requireAccount : expected === (requireAccount ? null : 'guest')
   if (expected !== undefined)
     return expected === (await memoryGrant(db, owner, requireAccount, lock))
   if (lock) return (await memoryGrant(db, owner, requireAccount, true)) !== null
@@ -215,6 +225,7 @@ async function readAccountData(db: PoolClient, owner: string) {
   const omissions = [
     'refresh_token_ciphertext',
     'api_key_ciphertext',
+    'secret_ciphertext',
     'headers_ciphertext',
     'env_ciphertext',
     'pretix_order_secret',

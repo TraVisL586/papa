@@ -2,7 +2,7 @@
 name: papa-ui
 description: Living Design System & UX skill for PAPA's PA1 Atelier Ivory & Living Emerald aesthetic (Light/Dark WCAG 2.1 AA tokens, Tactile Paper hairline surfaces, Duet Split-Pane, Living Briefing, Ambient Signal Dot, L0-L3 Autonomy, Undo Toast, and Bilingual Demo Drawer). Uses progressive disclosure via modular reference files.
 metadata:
-  version: "1.0.0"
+  version: "1.2.0"
 ---
 
 # PAPA Design System — PA1 Atelier Ivory & Living Emerald
@@ -50,4 +50,6 @@ Load only the reference file needed for your current task:
 
 ## 4. Changelog
 
+- **v1.2.0** — Added PAPA v3.5 Chat-Centric A/B/C layouts (`useLayoutMode`: `canvas` / `stream` / `split` + `[A | B | C]` switcher & `⌘K`), Hero Chat Stage with sticky above-the-fold composer and `/` slash commands, progressive-disclosure `LivingBriefing` modes (`whisper`, `inline-stream`, `compact-bar`, `drawer`), Master–Detail `InboxPage`, 2-col `OpsPage` with RPD Budget Pacer, and full `/unslop-anything` cleanup (`39 -> 0` detector findings).
+- **v1.1.0** — Added PAPA v3 proactive UI primitives: `GoalsBar` (Standing Goals + `wait_until` badges), threaded Dot-style briefing cards (`↳ <goalTitle>`, clickable citations, 2–3 micro-pills), `Chưa xác minh:` epistemic gap callout, Just-in-Time connector hint card, 3-line Notion-style receipts with 24h Undo, ChatHome collapsible execution trace, and Hub Outbound Push (Telegram / Webhook) + OpenRouter `:free` highlights.
 - **v1.0.0** — Initial PA1 **Atelier Ivory & Living Emerald** design system for PAPA: Light/Dark WCAG 2.1 AA tokens, self-hosted fonts, Tactile Paper hairline elevation, `<PapaMark />`, Ambient Signal Dot, Duet Split-Pane, Living Briefing, L0–L3 `HitlActionBar` with 10s Undo Toast, and lazy bilingual Demo Mission Drawer.

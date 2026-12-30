@@ -1,7 +1,11 @@
 import {
+  ActionReceiptSchema,
   ActionStatusSchema,
   AutonomyTierSchema,
+  BriefingCitationSchema,
+  ConnectorHintSchema,
   LifeDomainSchema,
+  MicroActionSchema,
   ProactiveBriefingSchema,
   RiskLevelSchema,
   type BriefingItem,
@@ -12,7 +16,7 @@ import {
   type SignalSeverity,
 } from '../../../shared/proactive.ts'
 import { computeExpenseSummary } from '../expenses/service.ts'
-import { describeActionClass, isHardLockedAction } from './autonomy.ts'
+import { buildReceiptForAction, describeActionClass, isHardLockedAction } from './autonomy.ts'
 import { isPool, isUuid, type DbQueryable } from './signal-bus.ts'
 
 export function getVietnamDateString(now = new Date()): string {
@@ -25,6 +29,7 @@ export function getLiveWindowKey(now = new Date()): string {
 
 type LedgerBriefingRow = {
   id: string
+  owner_id?: string
   signal_id: string | null
   action_class: string
   tier: string
@@ -38,7 +43,10 @@ type LedgerBriefingRow = {
   forward_payload: Record<string, unknown>
   undo_payload: Record<string, unknown> | null
   undo_expires_at: Date | null
+  executed_at?: Date | null
+  undone_at?: Date | null
   created_at: Date
+  updated_at?: Date
   signal_domain: string | null
 }
 
@@ -65,6 +73,62 @@ function mapBriefingItem(row: LedgerBriefingRow, now: Date): BriefingItem {
     Boolean(row.undo_payload) &&
     (!row.undo_expires_at || row.undo_expires_at.getTime() > now.getTime())
 
+  const fp =
+    row.forward_payload && typeof row.forward_payload === 'object' ? row.forward_payload : {}
+  const goalId = typeof fp.goalId === 'string' && isUuid(fp.goalId) ? fp.goalId : null
+  const goalTitle =
+    typeof fp.goalTitle === 'string' && fp.goalTitle.trim() ? fp.goalTitle.trim() : null
+  const citationsRaw = Array.isArray(fp.citations) ? fp.citations : []
+  const citations = citationsRaw
+    .map((c) => BriefingCitationSchema.safeParse(c))
+    .filter((res) => res.success)
+    .map((res) => res.data)
+    .slice(0, 6)
+  const epistemicGaps = Array.isArray(fp.epistemicGaps)
+    ? fp.epistemicGaps
+        .filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
+        .map((g) => g.trim().slice(0, 240))
+        .slice(0, 6)
+    : []
+  const microRaw = Array.isArray(fp.microActions) ? fp.microActions : []
+  const microActions = microRaw
+    .map((m) => MicroActionSchema.safeParse(m))
+    .filter((res) => res.success)
+    .map((res) => res.data)
+    .slice(0, 4)
+  const connectorParsed = fp.connectorHint ? ConnectorHintSchema.safeParse(fp.connectorHint) : null
+  const connectorHint = connectorParsed?.success ? connectorParsed.data : null
+  const snoozedUntil =
+    typeof fp.snoozedUntil === 'string' && Number.isFinite(Date.parse(fp.snoozedUntil))
+      ? new Date(fp.snoozedUntil).toISOString()
+      : null
+  const receipt = ActionReceiptSchema.safeParse(fp.receipt).success
+    ? ActionReceiptSchema.parse(fp.receipt)
+    : buildReceiptForAction(
+        {
+          id: row.id,
+          owner_id: row.owner_id ?? '',
+          signal_id: row.signal_id,
+          action_class: row.action_class,
+          tier: row.tier,
+          status: row.status,
+          risk_level: row.risk_level,
+          title: row.title,
+          summary: row.summary,
+          why_now: row.why_now,
+          source_label: row.source_label,
+          target_route: row.target_route,
+          forward_payload: fp,
+          undo_payload: row.undo_payload,
+          undo_expires_at: row.undo_expires_at,
+          executed_at: row.executed_at ?? null,
+          undone_at: row.undone_at ?? null,
+          created_at: row.created_at,
+          updated_at: row.updated_at ?? row.created_at,
+        },
+        now,
+      )
+
   return {
     id: row.id,
     actionClass: row.action_class,
@@ -80,9 +144,16 @@ function mapBriefingItem(row: LedgerBriefingRow, now: Date): BriefingItem {
     batchEligible: status === 'prepared' && tier === 'L1' && !hardLocked,
     canUndo,
     undoExpiresAt: row.undo_expires_at ? row.undo_expires_at.toISOString() : null,
-    forwardPayload:
-      row.forward_payload && typeof row.forward_payload === 'object' ? row.forward_payload : {},
+    forwardPayload: fp,
     createdAt: row.created_at.toISOString(),
+    goalId,
+    goalTitle,
+    citations,
+    epistemicGaps,
+    microActions,
+    receipt,
+    connectorHint,
+    snoozedUntil,
   }
 }
 
@@ -128,6 +199,9 @@ async function computeV2PulseCounters(
   upcomingDeadlines72h: number
   connectedMcpServers: number
   activeWatchers: number
+  activeGoals: number
+  scheduledWaits: number
+  outboundChannels: number
   safeUntilDate: string | null
   freeToSpendVnd: number | null
   budgetUtilizationPct: number | null
@@ -139,12 +213,16 @@ async function computeV2PulseCounters(
     has_mcp: boolean
     has_watchers: boolean
     has_expenses: boolean
+    has_goals: boolean
+    has_outbound: boolean
   }>(
     `SELECT
        to_regclass('public.study_deadlines') IS NOT NULL AS has_study,
        to_regclass('public.mcp_servers') IS NOT NULL AS has_mcp,
        to_regclass('public.proactive_watchers') IS NOT NULL AS has_watchers,
-       to_regclass('public.expense_entries') IS NOT NULL AS has_expenses`,
+       to_regclass('public.expense_entries') IS NOT NULL AS has_expenses,
+       to_regclass('public.standing_goals') IS NOT NULL AS has_goals,
+       to_regclass('public.outbound_channels') IS NOT NULL AS has_outbound`,
   )
 
   let upcomingDeadlines72h = 0
@@ -182,6 +260,54 @@ async function computeV2PulseCounters(
     activeWatchers = r?.total ?? 0
   }
 
+  let activeGoals = 0
+  let scheduledWaits = 0
+  if (presence?.has_goals) {
+    const {
+      rows: [r],
+    } = await db.query<{ active: number; waits: number }>(
+      `SELECT
+         count(*) FILTER (WHERE status = 'active')::int AS active,
+         count(*) FILTER (
+           WHERE status = 'active'
+             AND last_decision = 'wait_until'
+             AND next_check_at IS NOT NULL
+             AND next_check_at > $2::timestamptz
+         )::int AS waits
+       FROM standing_goals
+       WHERE owner_id = $1`,
+      [ownerId, now.toISOString()],
+    )
+    activeGoals = r?.active ?? 0
+    scheduledWaits = r?.waits ?? 0
+  }
+
+  const {
+    rows: [snoozedRow],
+  } = await db.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM proactive_action_ledger
+     WHERE owner_id = $1 AND status = 'prepared'
+       AND (CASE
+         WHEN jsonb_typeof(forward_payload->'snoozedUntil') = 'string'
+           AND (forward_payload->>'snoozedUntil') ~ '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
+         THEN (forward_payload->>'snoozedUntil')::timestamptz
+         ELSE NULL
+       END) > $2::timestamptz`,
+    [ownerId, now.toISOString()],
+  )
+  scheduledWaits += snoozedRow?.total ?? 0
+
+  let outboundChannels = 0
+  if (presence?.has_outbound) {
+    const {
+      rows: [r],
+    } = await db.query<{ total: number }>(
+      `SELECT count(*)::int AS total FROM outbound_channels WHERE owner_id = $1 AND enabled = true`,
+      [ownerId],
+    )
+    outboundChannels = r?.total ?? 0
+  }
+
   let safeUntilDate: string | null = null
   let freeToSpendVnd: number | null = null
   let budgetUtilizationPct: number | null = null
@@ -206,6 +332,9 @@ async function computeV2PulseCounters(
     upcomingDeadlines72h,
     connectedMcpServers,
     activeWatchers,
+    activeGoals,
+    scheduledWaits,
+    outboundChannels,
     safeUntilDate,
     freeToSpendVnd,
     budgetUtilizationPct,
@@ -276,30 +405,44 @@ export async function synthesizeBriefing(
 
   const queryPrepared = () =>
     db.query<LedgerBriefingRow>(
-      `SELECT l.id, l.signal_id, l.action_class, l.tier, l.status, l.risk_level, l.title,
+      `SELECT l.id, l.owner_id, l.signal_id, l.action_class, l.tier, l.status, l.risk_level, l.title,
          l.summary, l.why_now, l.source_label, l.target_route, l.forward_payload,
-         l.undo_payload, l.undo_expires_at, l.created_at, s.domain AS signal_domain
+         l.undo_payload, l.undo_expires_at, l.executed_at, l.undone_at, l.created_at, l.updated_at,
+         s.domain AS signal_domain
        FROM proactive_action_ledger l
        LEFT JOIN life_signals s ON s.id = l.signal_id
        WHERE l.owner_id = $1 AND l.status = 'prepared'
+         AND COALESCE((CASE
+           WHEN jsonb_typeof(l.forward_payload->'snoozedUntil') = 'string'
+             AND (l.forward_payload->>'snoozedUntil') ~ '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
+           THEN (l.forward_payload->>'snoozedUntil')::timestamptz
+           ELSE NULL
+         END) > $2::timestamptz, false) = false
        ORDER BY
          CASE l.tier WHEN 'L3' THEN 0 ELSE 1 END,
          CASE l.risk_level WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
          l.created_at DESC
        LIMIT 3`,
-      [ownerId],
+      [ownerId, now.toISOString()],
     )
   const queryPendingCount = () =>
     db.query<{ total: number }>(
       `SELECT count(*)::int AS total FROM proactive_action_ledger
-       WHERE owner_id = $1 AND status = 'prepared'`,
-      [ownerId],
+       WHERE owner_id = $1 AND status = 'prepared'
+         AND COALESCE((CASE
+           WHEN jsonb_typeof(forward_payload->'snoozedUntil') = 'string'
+             AND (forward_payload->>'snoozedUntil') ~ '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
+           THEN (forward_payload->>'snoozedUntil')::timestamptz
+           ELSE NULL
+         END) > $2::timestamptz, false) = false`,
+      [ownerId, now.toISOString()],
     )
   const queryAutoActed = () =>
     db.query<LedgerBriefingRow>(
-      `SELECT l.id, l.signal_id, l.action_class, l.tier, l.status, l.risk_level, l.title,
+      `SELECT l.id, l.owner_id, l.signal_id, l.action_class, l.tier, l.status, l.risk_level, l.title,
          l.summary, l.why_now, l.source_label, l.target_route, l.forward_payload,
-         l.undo_payload, l.undo_expires_at, l.created_at, s.domain AS signal_domain
+         l.undo_payload, l.undo_expires_at, l.executed_at, l.undone_at, l.created_at, l.updated_at,
+         s.domain AS signal_domain
        FROM proactive_action_ledger l
        LEFT JOIN life_signals s ON s.id = l.signal_id
        WHERE l.owner_id = $1
@@ -390,6 +533,9 @@ export async function synthesizeBriefing(
     upcomingDeadlines72h: v2Counters.upcomingDeadlines72h,
     connectedMcpServers: v2Counters.connectedMcpServers,
     activeWatchers: v2Counters.activeWatchers,
+    activeGoals: v2Counters.activeGoals,
+    scheduledWaits: v2Counters.scheduledWaits,
+    outboundChannels: v2Counters.outboundChannels,
     safeUntilDate: v2Counters.safeUntilDate,
     silentPreventedToday: silentPreventedRow.rows[0]?.total ?? 0,
     ...(v2Counters.freeToSpendVnd !== null ? { freeToSpendVnd: v2Counters.freeToSpendVnd } : {}),

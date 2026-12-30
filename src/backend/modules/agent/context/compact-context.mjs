@@ -10,6 +10,10 @@ export function sanitizeTextForCompaction(text) {
     .replace(/\b\d{9,12}\b/g, '[ma-so]')
     .replace(/https?:\/\/\S+/gi, '[link]')
     .replace(
+      /(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AIza[0-9A-Za-z_-]{10,}|bearer\s+\S{8,})/gi,
+      '[bao-mat]',
+    )
+    .replace(
       /\b(?:m[ậa]t\s*kh[ẩa]u|password|pass|m[ãa]\s*otp|otp|stk|s[ốo]\s*t[àa]i\s*kho[ảa]n|cccd|cmnd)\s*(?:l[àa]|:|=)?\s*[^\s,;]+/gi,
       '[bao-mat]',
     )
@@ -67,16 +71,35 @@ export function buildCompactionInput(olderTurns) {
         : []
       if (events.length) entry.workshopTopics = events
     }
+    if (
+      route === 'unified' &&
+      typeof turn?.response?.answer === 'string' &&
+      turn.response.answer.trim()
+    ) {
+      entry.assistantSummary = sanitizeTextForCompaction(turn.response.answer).slice(0, 260)
+    }
     // Deliberately exclude personal calendar response details, wallet balances, and old stock numbers.
     return entry
   })
 }
 
+/**
+ * @param {{
+ *   model: import('ai').LanguageModel,
+ *   olderTurns: Array<{ id?: string, message?: string, response?: Record<string, any> }>,
+ *   existingSummary?: { summary: string, coveredCount?: number, lastTurnId?: string | null } | null,
+ *   signal?: AbortSignal,
+ *   provider?: string,
+ *   onUsage?: (usage: { promptTokens?: number, completionTokens?: number }) => void,
+ * }} args
+ */
 export async function compactConversationHistory({
   model,
   olderTurns,
   existingSummary = null,
   signal,
+  provider = undefined,
+  onUsage = undefined,
 }) {
   if (!model || !Array.isArray(olderTurns) || !olderTurns.length) return ''
   const lastTurnId = existingSummary?.lastTurnId ?? null
@@ -102,16 +125,18 @@ export async function compactConversationHistory({
   const result = await generateText({
     model,
     maxRetries: 0,
-    maxOutputTokens: 260,
-    providerOptions: { google: { thinkingConfig: { thinkingLevel: 'low' } } },
+    maxOutputTokens: 320,
+    ...(provider === 'google'
+      ? { providerOptions: { google: { thinkingConfig: { thinkingLevel: 'low' } } } }
+      : {}),
     abortSignal: signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(12_000)])
-      : AbortSignal.timeout(12_000),
+      ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      : AbortSignal.timeout(15_000),
     system: [
       'Bạn là bộ nén ngữ cảnh ngắn gọn cho PAPA (tiếng Việt).',
       'Tóm tắt 3–5 dòng ngắn (tối đa 500 ký tự) các ý chính của phần hội thoại cũ.',
-      'CHỈ giữ: (1) mục tiêu chính trong phiên, (2) ràng buộc tạm thời người dùng nêu (ví dụ điểm xuất phát hôm nay, số khách, số mẻ, món đang làm), (3) chủ đề/miền đã xử lý.',
-      'TUYỆT ĐỐI LOẠI BỎ: số dư ví, hóa đơn, giờ lịch cụ thể từ Google Calendar, số lượng tồn kho cũ, và mọi PII (email, SĐT, CCCD, mật khẩu).',
+      'CHỈ giữ: (1) mục tiêu, ràng buộc tạm thời, tên phòng/người/deadline mà người dùng nêu ở các lượt đầu, (2) mọi chỉnh sửa hoặc cập nhật mới ở lượt sau (ghi rõ giá trị mới thay thế giá trị cũ), (3) việc còn dang dở cần theo dõi tiếp.',
+      'TUYỆT ĐỐI LOẠI BỎ: số dư ví, hóa đơn chi tiết, số lượng tồn kho cũ, API key, mã OTP, mật khẩu, email, SĐT, CCCD.',
       'Không bịa thêm thông tin ngoài dữ liệu đầu vào.',
     ].join(' '),
     prompt: JSON.stringify({
@@ -119,5 +144,11 @@ export async function compactConversationHistory({
       olderTurns: sliceToCompact,
     }),
   })
+  if (typeof onUsage === 'function' && result.usage) {
+    onUsage({
+      promptTokens: result.usage.inputTokens ?? result.usage.promptTokens ?? 0,
+      completionTokens: result.usage.outputTokens ?? result.usage.completionTokens ?? 0,
+    })
+  }
   return sanitizeSummaryOutput(result.text)
 }

@@ -5,9 +5,15 @@ import { z } from 'zod'
 import {
   ActionApproveRequestSchema,
   ActionDismissRequestSchema,
+  ActionSnoozeRequestSchema,
   BatchActionRequestSchema,
+  CreateOutboundChannelSchema,
+  OsNotificationIngestSchema,
+  UpdateAiUsageBudgetSchema,
   UpdateAutonomyRequestSchema,
+  UpdateOutboundChannelSchema,
 } from '../../../shared/proactive.ts'
+import { ByokError } from '../byok/providers.ts'
 import { listSilentLog } from './attention-gate.ts'
 import {
   AutonomyError,
@@ -15,11 +21,22 @@ import {
   batchApproveActions,
   dismissAction,
   listPolicies,
+  snoozeAction,
   undoAction,
   updatePolicy,
 } from './autonomy.ts'
 import { getCurrentBriefing, synthesizeBriefing } from './briefing.ts'
+import { evaluateMatchingGoals } from './goals.ts'
+import { ingestOsNotifications } from './os-notifications.ts'
+import {
+  createOutboundChannel,
+  deleteOutboundChannel,
+  listOutboundChannels,
+  testOutboundChannel,
+  updateOutboundChannel,
+} from './outbound-delivery.ts'
 import { processSignal } from './ripple-engine.ts'
+import { getOwnerRpdBudgetStatus, updateOwnerAiUsageBudget } from './rpd-budget.ts'
 import {
   BRIEFING_SYNTH_QUEUE,
   SIGNAL_DISPATCH_QUEUE,
@@ -42,7 +59,7 @@ const silentLogQuerySchema = z.object({
 })
 
 function sendAutonomyError(reply: FastifyReply, error: unknown) {
-  if (error instanceof AutonomyError) {
+  if (error instanceof AutonomyError || error instanceof ByokError) {
     return reply.code(error.statusCode).send({ code: error.code, error: error.message })
   }
   throw error
@@ -60,6 +77,15 @@ export function registerProactiveModule(app: FastifyInstance, options: RegisterP
       reply.code(503).send({ code: 'proactive-unavailable' }),
     )
     app.get('/api/proactive/silent-log', async (_request, reply) =>
+      reply.code(503).send({ code: 'proactive-unavailable' }),
+    )
+    app.get('/api/proactive/rpd-budget', async (_request, reply) =>
+      reply.code(503).send({ code: 'proactive-unavailable' }),
+    )
+    app.get('/api/proactive/ai-usage', async (_request, reply) =>
+      reply.code(503).send({ code: 'proactive-unavailable' }),
+    )
+    app.patch('/api/proactive/ai-usage', async (_request, reply) =>
       reply.code(503).send({ code: 'proactive-unavailable' }),
     )
     return { sse: null }
@@ -256,6 +282,140 @@ export function registerProactiveModule(app: FastifyInstance, options: RegisterP
     } catch (error) {
       return sendAutonomyError(reply, error)
     }
+  })
+
+  app.post('/api/actions/:id/snooze', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    const params = uuidParamSchema.safeParse(request.params)
+    if (!params.success) {
+      return reply
+        .code(400)
+        .send({ code: 'invalid-action-id', error: 'Mã hành động không hợp lệ.' })
+    }
+    const body = ActionSnoozeRequestSchema.safeParse(request.body ?? {})
+    if (!body.success) {
+      return reply
+        .code(400)
+        .send({ code: 'invalid-request', error: 'Thời gian tạm hoãn không hợp lệ.' })
+    }
+    try {
+      const idempotencyHeader = request.headers['idempotency-key']
+      const idempotencyKey = typeof idempotencyHeader === 'string' ? idempotencyHeader.trim() : null
+      const result = await snoozeAction(pool, ownerId, params.data.id, body.data, idempotencyKey)
+      const briefing = await synthesizeBriefing(pool, ownerId)
+      await notifyOwnerEvent(pool, ownerId, 'briefing', {
+        ambientState: briefing.ambientState,
+        summary: briefing.summary,
+        payload: { pendingDecisions: briefing.pulse.pendingDecisions },
+      })
+      return { ...result, briefing }
+    } catch (error) {
+      return sendAutonomyError(reply, error)
+    }
+  })
+
+  app.get('/api/outbound/channels', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    return { channels: await listOutboundChannels(pool, ownerId) }
+  })
+
+  app.post('/api/outbound/channels', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    const body = CreateOutboundChannelSchema.safeParse(request.body)
+    if (!body.success) {
+      return reply
+        .code(400)
+        .send({ code: 'invalid-outbound-channel', error: 'Cấu hình kênh gửi không hợp lệ.' })
+    }
+    try {
+      const channel = await createOutboundChannel(pool, ownerId, body.data)
+      return reply.code(201).send({ channel })
+    } catch (error) {
+      return sendAutonomyError(reply, error)
+    }
+  })
+
+  app.patch('/api/outbound/channels/:id', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    const params = uuidParamSchema.safeParse(request.params)
+    const body = UpdateOutboundChannelSchema.safeParse(request.body)
+    if (!params.success || !body.success) {
+      return reply
+        .code(400)
+        .send({ code: 'invalid-request', error: 'Yêu cầu cập nhật kênh gửi không hợp lệ.' })
+    }
+    try {
+      const channel = await updateOutboundChannel(pool, ownerId, params.data.id, body.data)
+      if (!channel) return reply.code(404).send({ code: 'channel-not-found' })
+      return { channel }
+    } catch (error) {
+      return sendAutonomyError(reply, error)
+    }
+  })
+
+  app.delete('/api/outbound/channels/:id', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    const params = uuidParamSchema.safeParse(request.params)
+    if (!params.success) return reply.code(400).send({ code: 'invalid-channel-id' })
+    const removed = await deleteOutboundChannel(pool, ownerId, params.data.id)
+    if (!removed) return reply.code(404).send({ code: 'channel-not-found' })
+    return { ok: true }
+  })
+
+  app.post('/api/outbound/channels/:id/test', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    const params = uuidParamSchema.safeParse(request.params)
+    if (!params.success) return reply.code(400).send({ code: 'invalid-channel-id' })
+    const outcome = await testOutboundChannel(pool, ownerId, params.data.id)
+    if (!outcome) return reply.code(404).send({ code: 'channel-not-found' })
+    return outcome
+  })
+
+  app.post('/api/proactive/os-notifications/ingest', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    const body = OsNotificationIngestSchema.safeParse(request.body)
+    if (!body.success) {
+      return reply
+        .code(400)
+        .send({ code: 'invalid-notifications', error: 'Dữ liệu thông báo OS không hợp lệ.' })
+    }
+    const result = await ingestOsNotifications(pool, ownerId, body.data, {
+      boss,
+      evaluateGoals: (targetOwnerId) =>
+        evaluateMatchingGoals(pool, targetOwnerId, 'os_notifications', { boss }),
+    })
+    return result
+  })
+
+  app.get('/api/proactive/ai-usage', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    return getOwnerRpdBudgetStatus(pool, ownerId)
+  })
+
+  app.patch('/api/proactive/ai-usage', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    const parsed = UpdateAiUsageBudgetSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ code: 'invalid-ai-usage-budget', error: 'Cấu hình ngân sách AI không hợp lệ.' })
+    }
+    return updateOwnerAiUsageBudget(pool, ownerId, parsed.data)
+  })
+
+  app.get('/api/proactive/rpd-budget', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const ownerId = resolveOwnerId(request, reply)
+    return getOwnerRpdBudgetStatus(pool, ownerId)
   })
 
   app.get('/api/proactive/silent-log', async (request, reply) => {

@@ -138,19 +138,56 @@ test(
        VALUES ($1, 'test-mcp', 'Test MCP', 'streamable_http', 'https://example.com/mcp', 'mcp-header-fixture', 'mcp-env-fixture')`,
       [id],
     )
+    await pool.query(
+      `INSERT INTO standing_goals (owner_id, title, description, domain, priority, status, linked_sources, next_check_at)
+       VALUES ($1, 'Track UIT capstone', 'Keep final demo milestones clear', 'study', 'high', 'active', '["study_ics","calendar"]'::jsonb, now() + interval '1 day')`,
+      [id],
+    )
+    await pool.query(
+      `INSERT INTO outbound_channels (owner_id, kind, label, target_id, endpoint_url, secret_ciphertext, secret_hint, enabled, min_severity)
+       VALUES ($1, 'webhook', 'Test Webhook', NULL, 'https://hooks.example.com/papa', 'outbound-cipher-fixture', '****x9', true, 'attention')`,
+      [id],
+    )
+    await pool.query(
+      `INSERT INTO os_notification_events (owner_id, app_name, group_label, title, body_preview, received_at, dedupe_key)
+       VALUES ($1, 'Zalo', 'Capstone Group', 'Meeting note', 'Review slides at 18:00', now(), 'privacy-notif-1')`,
+      [id],
+    )
+    await pool.query(
+      `INSERT INTO llm_rpd_usage (owner_id, usage_date, provider, model_id, purpose, requests_count, prompt_tokens, completion_tokens, estimated_cost_usd)
+       VALUES ($1, CURRENT_DATE, 'openrouter', 'nvidia/nemotron-3.5-super-vl:free', 'triage_pass1', 3, 1200, 400, 0)`,
+      [id],
+    )
+    await pool.query(
+      `INSERT INTO owner_ai_usage_budgets (owner_id, budget_mode, daily_request_limit, daily_spend_limit_usd, daily_token_limit, chat_reserve_pct)
+       VALUES ($1, 'spend_usd', 900, 2.0000, 1000000, 20)`,
+      [id],
+    )
+    await pool.query(
+      `INSERT INTO agent_conversation_summaries (recipient, conversation_id, summary, covered_count, last_turn_id)
+       VALUES ($1, $2::uuid, 'Summary fixture', 10, NULL)`,
+      [id, randomUUID()],
+    )
     const exported = await request('/api/auth/data/export', { cookie: current })
     assert.equal(exported.statusCode, 200, exported.body)
     assert.equal(exported.json().account.id, id)
     assert.equal(exported.json().agent_conversational_memories.length, 1)
     assert.equal(exported.json().personal_profiles[0].display_name, 'Test profile')
     assert.equal(exported.json().appointment_calendar_connections.length, 1)
+    assert.equal(exported.json().standing_goals.length, 1)
+    assert.equal(exported.json().outbound_channels.length, 1)
+    assert.equal(exported.json().os_notification_events.length, 1)
+    assert.equal(exported.json().llm_rpd_usage.length, 1)
+    assert.equal(exported.json().owner_ai_usage_budgets.length, 1)
+    assert.equal(exported.json().agent_conversation_summaries.length, 1)
     assert.doesNotMatch(
       exported.body,
-      /password_hash|refresh_token_ciphertext|calendar-fixture|api_key_ciphertext|headers_ciphertext|env_ciphertext|byok-cipher-fixture|mcp-header-fixture|mcp-env-fixture/,
+      /password_hash|refresh_token_ciphertext|calendar-fixture|api_key_ciphertext|headers_ciphertext|env_ciphertext|secret_ciphertext|byok-cipher-fixture|mcp-header-fixture|mcp-env-fixture|outbound-cipher-fixture/,
     )
     assert.equal((await post('/api/auth/memory', { enabled: false }, current)).statusCode, 204)
     const disabled = (await request('/api/auth/data/export', { cookie: current })).json()
     assert.equal(disabled.agent_conversational_memories.length, 0)
+    assert.equal(disabled.agent_conversation_summaries.length, 0)
     assert.equal(disabled.personal_profiles.length, 1)
     assert.equal((await post('/api/auth/memory', { enabled: true }, current)).statusCode, 204)
     assert.notEqual(await memory.readMemoryGrant(id), oldGrant)
@@ -185,6 +222,26 @@ test(
     )
     assert.equal(
       (await pool.query('SELECT 1 FROM mcp_servers WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM standing_goals WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM outbound_channels WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM os_notification_events WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM llm_rpd_usage WHERE owner_id=$1', [id])).rowCount,
+      0,
+    )
+    assert.equal(
+      (await pool.query('SELECT 1 FROM owner_ai_usage_budgets WHERE owner_id=$1', [id])).rowCount,
       0,
     )
     await assert.rejects(

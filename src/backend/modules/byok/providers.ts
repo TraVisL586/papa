@@ -77,13 +77,17 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogEntry[] = [
     requiresKey: true,
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     suggestedModels: [
+      'nvidia/nemotron-3.5-super-vl:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
       'google/gemini-2.5-flash',
       'anthropic/claude-sonnet-4.5',
       'openai/gpt-4.1-mini',
       'deepseek/deepseek-chat-v3-0324',
     ],
-    fastModel: 'google/gemini-2.5-flash',
-    notes: 'Một key truy cập hàng trăm model từ nhiều nhà cung cấp.',
+    fastModel: 'nvidia/nemotron-3.5-super-vl:free',
+    notes:
+      'Một key truy cập cả model miễn phí (:free) lẫn model trả phí (OpenAI, Claude, Gemini, DeepSeek). Đã benchmark với nemotron-3.5-super-vl:free.',
   },
   {
     id: 'ollama',
@@ -379,7 +383,35 @@ export type BuildModelInput = {
   baseUrl?: string | null
 }
 
-export function buildLanguageModel(input: BuildModelInput): LanguageModel {
+export function createOpenRouterFreeNoReasoningFetch(
+  baseFetch: typeof fetch,
+  opts: { reasoningEnabled?: boolean } = {},
+): typeof fetch {
+  const reasoningEnabled = opts.reasoningEnabled === true
+  return async (input, init) => {
+    if (
+      init &&
+      (!init.method || init.method.toUpperCase() === 'POST') &&
+      typeof init.body === 'string'
+    ) {
+      try {
+        const parsed = JSON.parse(init.body) as Record<string, unknown>
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          parsed.reasoning = { enabled: reasoningEnabled }
+          return baseFetch(input, { ...init, body: JSON.stringify(parsed) })
+        }
+      } catch {
+        // Leave non-JSON bodies untouched.
+      }
+    }
+    return baseFetch(input, init)
+  }
+}
+
+export function buildLanguageModel(
+  input: BuildModelInput,
+  opts: { reasoningEnabled?: boolean } = {},
+): LanguageModel {
   const model = input.model.trim()
   if (!model) throw new ByokError(400, 'missing-model', 'Model ID is required')
 
@@ -409,7 +441,14 @@ export function buildLanguageModel(input: BuildModelInput): LanguageModel {
     const baseURL = input.baseUrl
       ? validateSafeEndpointUrl(input.baseUrl, { allowLoopback: false })
       : 'https://openrouter.ai/api/v1'
-    return createOpenAI({ baseURL, apiKey }).chat(model)
+    const openRouterFetch = model.endsWith(':free')
+      ? createOpenRouterFreeNoReasoningFetch(fetch, { reasoningEnabled: opts.reasoningEnabled })
+      : undefined
+    return createOpenAI({
+      baseURL,
+      apiKey,
+      ...(openRouterFetch ? { fetch: openRouterFetch } : {}),
+    }).chat(model)
   }
 
   if (input.provider === 'ollama') {
@@ -436,17 +475,46 @@ export function buildLanguageModel(input: BuildModelInput): LanguageModel {
   throw new ByokError(400, 'unknown-provider', `Unknown provider: ${String(input.provider)}`)
 }
 
+export const DEFAULT_OPENROUTER_FREE_MODEL = 'nvidia/nemotron-3.5-super-vl:free'
+
+export function resolveEnvFallbackMeta(
+  env: NodeJS.ProcessEnv = process.env,
+): { provider: ProviderKind | 'gateway'; modelId: string } | null {
+  const explicitProvider = env.PAPA_AI_PROVIDER?.trim()
+  const explicitModel = env.PAPA_AI_MODEL?.trim()
+  if (explicitModel) {
+    const provider = (explicitProvider || 'gateway') as ProviderKind | 'gateway'
+    if (provider === 'google' && env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'openai' && env.OPENAI_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'anthropic' && env.ANTHROPIC_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'openrouter' && env.OPENROUTER_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'ollama' && env.NODE_ENV !== 'production') {
+      return { provider, modelId: explicitModel }
+    }
+    if (provider === 'gateway' && env.AI_GATEWAY_API_KEY?.trim()) {
+      return { provider, modelId: explicitModel }
+    }
+    return null
+  }
+  if (!explicitProvider && env.OPENROUTER_API_KEY?.trim()) {
+    return { provider: 'openrouter', modelId: DEFAULT_OPENROUTER_FREE_MODEL }
+  }
+  if (explicitProvider === 'openrouter' && env.OPENROUTER_API_KEY?.trim()) {
+    return { provider: 'openrouter', modelId: DEFAULT_OPENROUTER_FREE_MODEL }
+  }
+  return null
+}
+
 export function hasEnvModelFallback(env: NodeJS.ProcessEnv = process.env): boolean {
-  const provider = env.PAPA_AI_PROVIDER ?? 'gateway'
-  const model = env.PAPA_AI_MODEL?.trim()
-  if (!model) return false
-  if (provider === 'google') return Boolean(env.GOOGLE_GENERATIVE_AI_API_KEY?.trim())
-  if (provider === 'openai') return Boolean(env.OPENAI_API_KEY?.trim())
-  if (provider === 'anthropic') return Boolean(env.ANTHROPIC_API_KEY?.trim())
-  if (provider === 'openrouter') return Boolean(env.OPENROUTER_API_KEY?.trim())
-  if (provider === 'ollama') return env.NODE_ENV !== 'production'
-  if (provider === 'gateway') return Boolean(env.AI_GATEWAY_API_KEY?.trim())
-  return false
+  return resolveEnvFallbackMeta(env) !== null
 }
 
 export type ResolvedModel = {
@@ -466,6 +534,7 @@ export async function resolveModelForOwner(
   ownerId: string,
   opts: {
     capability?: 'chat' | 'fast'
+    reasoningEnabled?: boolean
     env?: NodeJS.ProcessEnv
     fallbackModelFromEnv?: () => LanguageModel
   } = {},
@@ -502,12 +571,15 @@ export async function resolveModelForOwner(
           capability === 'fast' && candidate.fast_model
             ? candidate.fast_model
             : candidate.default_model
-        const model = buildLanguageModel({
-          provider: candidate.provider,
-          model: modelId,
-          apiKey,
-          baseUrl: candidate.base_url,
-        })
+        const model = buildLanguageModel(
+          {
+            provider: candidate.provider,
+            model: modelId,
+            apiKey,
+            baseUrl: candidate.base_url,
+          },
+          { reasoningEnabled: opts.reasoningEnabled },
+        )
         resolvedPrimary = { row: candidate, model, modelId }
         break
       } catch {
@@ -535,12 +607,15 @@ export async function resolveModelForOwner(
               ? fallbackRow.fast_model
               : fallbackRow.default_model
           fallback = {
-            model: buildLanguageModel({
-              provider: fallbackRow.provider,
-              model: fbModelId,
-              apiKey: fbKey,
-              baseUrl: fallbackRow.base_url,
-            }),
+            model: buildLanguageModel(
+              {
+                provider: fallbackRow.provider,
+                model: fbModelId,
+                apiKey: fbKey,
+                baseUrl: fallbackRow.base_url,
+              },
+              { reasoningEnabled: opts.reasoningEnabled },
+            ),
             provider: fallbackRow.provider,
             modelId: fbModelId,
           }
@@ -560,10 +635,11 @@ export async function resolveModelForOwner(
   }
 
   if (opts.fallbackModelFromEnv && hasEnvModelFallback(env)) {
+    const meta = resolveEnvFallbackMeta(env)
     return {
       model: opts.fallbackModelFromEnv(),
-      provider: env.PAPA_AI_PROVIDER ?? 'gateway',
-      modelId: env.PAPA_AI_MODEL?.trim() ?? 'default',
+      provider: meta?.provider ?? env.PAPA_AI_PROVIDER ?? 'gateway',
+      modelId: meta?.modelId ?? env.PAPA_AI_MODEL?.trim() ?? 'default',
       source: 'env',
     }
   }

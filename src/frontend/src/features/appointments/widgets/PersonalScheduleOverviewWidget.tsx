@@ -101,7 +101,7 @@ export function PersonalScheduleOverviewWidget({ widget }: { widget: WidgetType 
                       target="_blank"
                       rel="noreferrer"
                     >
-                      Vào phòng họp ↗
+                      Vào phòng họp
                     </a>
                   )}
                 </div>

@@ -9,8 +9,20 @@ import { executeMcpTool } from '../../mcp-hub/client.ts'
 import { rankMcpTools } from '../../mcp-hub/discovery.ts'
 import { loadOwnerCachedTools } from '../../mcp-hub/routes.ts'
 import { createPreparedAction } from '../../proactive/autonomy.ts'
+import {
+  createGoal,
+  deleteGoal,
+  evaluateGoalById,
+  listGoals,
+  updateGoal,
+} from '../../proactive/goals.ts'
+import { TASK_MEMORY_FIELDS, type TaskMemoryField } from '../adaptive/task-memory.ts'
+import type { createAdaptiveRepository } from '../memory/adaptive-repository.ts'
 import { listUpcomingDeadlines } from '../../study/service.ts'
 import { runWatcherById } from '../../proactive/watchers.ts'
+
+const MEMORY_SECRET_PATTERN =
+  /(?:(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AIza[0-9A-Za-z_-]{10,})|\b(?:bearer\s+\S{8,}|(?:otp|m[ãa]\s*x[áa]c\s*(?:minh|nh[ậa]n)|password|m[ậa]t\s*kh[ẩa]u|cccd|cmnd|private\s*key|s[ốo]\s*t[àa]i\s*kho[ảa]n|stk)\b))/i
 
 export type CoreToolsContext = {
   pool: Pool | null
@@ -18,6 +30,7 @@ export type CoreToolsContext = {
   ownerId: string
   signal: AbortSignal
   emitWidget: (widget: GenerativeWidget) => void
+  adaptiveRepo?: ReturnType<typeof createAdaptiveRepository>
   appointments?: {
     listUpcoming?: (ownerId: string) => Promise<unknown[]>
   }
@@ -371,6 +384,142 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
       },
     }),
 
+    goal_manage: tool({
+      description:
+        'List, create, update (pause/resume/complete/reschedule), or delete persistent standing goals that drive PAPA v3 proactive triage.',
+      inputSchema: z.object({
+        action: z.enum(['list', 'create', 'update', 'delete']),
+        goalId: z.string().uuid().optional(),
+        title: z.string().trim().min(1).max(160).optional(),
+        description: z.string().trim().max(1000).optional(),
+        domain: z
+          .enum(['finance', 'personal', 'study', 'mcp', 'os', 'memory', 'system'])
+          .optional(),
+        priority: z.enum(['low', 'medium', 'high']).optional(),
+        status: z.enum(['active', 'paused', 'completed']).optional(),
+        linkedSources: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+        nextCheckAt: z.string().datetime({ offset: true }).nullable().optional(),
+        contextNotes: z.string().max(2000).optional(),
+      }),
+      execute: async (args) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        if (args.action === 'list') {
+          const goals = await listGoals(pool, ownerId)
+          if (goals.length > 0) {
+            emitWidget({
+              id: `goals-${randomUUID().slice(0, 8)}`,
+              type: 'generic.checklist',
+              domain: 'system',
+              source: 'live',
+              sourceDetail: 'Standing Goals',
+              version: 1,
+              title: 'Mục tiêu thường trực đang theo dõi',
+              data: {
+                summary: `${goals.filter((g) => g.status === 'active').length} mục tiêu đang hoạt động`,
+                items: goals.slice(0, 8).map((g) => ({
+                  id: g.id,
+                  title: g.title,
+                  subtitle: g.lastReason ?? g.description,
+                  meta: g.lastDecision ?? g.status,
+                  badge: g.priority === 'high' ? 'Cao' : undefined,
+                  checked: g.status === 'completed',
+                  urgency: g.priority === 'high' ? 'attention' : 'calm',
+                })),
+              },
+              hitlActions: [],
+            })
+          }
+          return { ok: true, count: goals.length, goals }
+        }
+        if (args.action === 'create') {
+          if (!args.title) return { ok: false, error: 'title is required for create' }
+          const goal = await createGoal(pool, ownerId, {
+            title: args.title,
+            description: args.description ?? '',
+            domain: args.domain ?? 'personal',
+            priority: args.priority ?? 'medium',
+            linkedSources: args.linkedSources ?? [],
+            nextCheckAt: args.nextCheckAt ?? null,
+            contextNotes: args.contextNotes ?? '',
+          })
+          return { ok: true, goal }
+        }
+        if (!args.goalId) return { ok: false, error: 'goalId is required' }
+        if (args.action === 'update') {
+          const updated = await updateGoal(pool, ownerId, args.goalId, {
+            ...(args.title !== undefined ? { title: args.title } : {}),
+            ...(args.description !== undefined ? { description: args.description } : {}),
+            ...(args.domain !== undefined ? { domain: args.domain } : {}),
+            ...(args.priority !== undefined ? { priority: args.priority } : {}),
+            ...(args.status !== undefined ? { status: args.status } : {}),
+            ...(args.linkedSources !== undefined ? { linkedSources: args.linkedSources } : {}),
+            ...(args.nextCheckAt !== undefined ? { nextCheckAt: args.nextCheckAt } : {}),
+            ...(args.contextNotes !== undefined ? { contextNotes: args.contextNotes } : {}),
+          })
+          if (!updated) return { ok: false, error: 'Goal not found' }
+          return { ok: true, goal: updated }
+        }
+        const deleted = await deleteGoal(pool, ownerId, args.goalId)
+        return { ok: deleted, deleted }
+      },
+    }),
+
+    triage_run_now: tool({
+      description:
+        'Run the PAPA v3 cross-source evidence synthesizer and worth_acting_on() triage judge immediately for one goal or all active standing goals.',
+      inputSchema: z.object({
+        goalId: z.string().uuid().optional(),
+        force: z.boolean().default(true),
+      }),
+      execute: async ({ goalId, force }) => {
+        if (!pool) return { ok: false, error: 'Database unavailable' }
+        if (goalId) {
+          const outcome = await evaluateGoalById(pool, ownerId, goalId, {
+            force,
+            boss: ctx.boss ?? null,
+          })
+          if (!outcome) return { ok: false, error: 'Goal not found' }
+          return {
+            ok: true,
+            evaluated: 1,
+            results: [
+              {
+                goalId: outcome.goal.id,
+                title: outcome.goal.title,
+                decision: outcome.decision.decision,
+                reason: outcome.decision.reason,
+                actionId: outcome.action?.id ?? null,
+                waitUntilIso: outcome.decision.waitUntilIso ?? null,
+                skippedStage0: outcome.skippedStage0,
+              },
+            ],
+          }
+        }
+        const goals = (await listGoals(pool, ownerId))
+          .filter((g) => g.status === 'active')
+          .slice(0, 5)
+        const results = []
+        for (const g of goals) {
+          const outcome = await evaluateGoalById(pool, ownerId, g.id, {
+            force,
+            boss: ctx.boss ?? null,
+          })
+          if (outcome) {
+            results.push({
+              goalId: outcome.goal.id,
+              title: outcome.goal.title,
+              decision: outcome.decision.decision,
+              reason: outcome.decision.reason,
+              actionId: outcome.action?.id ?? null,
+              waitUntilIso: outcome.decision.waitUntilIso ?? null,
+              skippedStage0: outcome.skippedStage0,
+            })
+          }
+        }
+        return { ok: true, evaluated: results.length, results }
+      },
+    }),
+
     discover_mcp_tools: tool({
       description:
         'Lazily search the user connected MCP servers (Spotify, Moodle, Obsidian, GitHub, Firefly III, Actual Budget, Screenpipe, ActivityWatch, Local OS Companion, Zalo local stdio, etc.) for relevant tools before calling invoke_mcp_tool.',
@@ -514,6 +663,78 @@ export function createUnifiedCoreTools(ctx: CoreToolsContext) {
         }
         emitWidget(parsed.data)
         return { ok: true, widgetId: parsed.data.id, type: parsed.data.type }
+      },
+    }),
+
+    memory_manage: tool({
+      description:
+        'List, remember/update, or forget durable user preferences across conversations (transport, origin, communication_style, routine, study.focus_hours, study.courses, finance.savings_goal). Never stores secrets, OTPs, API keys, or passwords. Always respects AI Memory privacy toggle.',
+      inputSchema: z.object({
+        action: z.enum(['list', 'remember', 'forget']),
+        field: z.enum(TASK_MEMORY_FIELDS).optional(),
+        value: z.string().trim().min(1).max(160).optional(),
+        quote: z.string().trim().min(1).max(240).optional(),
+      }),
+      execute: async ({ action, field, value, quote }) => {
+        const repo = ctx.adaptiveRepo
+        if (!repo) {
+          return { ok: false, memoryEnabled: false, note: 'Bộ nhớ dài hạn chưa sẵn sàng.' }
+        }
+        const enabled = await repo.isMemoryEnabled(ownerId)
+        if (!enabled) {
+          return {
+            ok: false,
+            memoryEnabled: false,
+            note: 'AI Memory đang tắt; PAPA không đọc hoặc lưu bộ nhớ dài hạn.',
+          }
+        }
+        if (action === 'list') {
+          const items = await repo.listLearnedPreferences(ownerId)
+          return { ok: true, memoryEnabled: true, count: items.length, items }
+        }
+        if (!field) {
+          return { ok: false, error: 'field is required for remember/forget' }
+        }
+        if (action === 'forget') {
+          const removed = await repo.deleteLearnedPreference(ownerId, field)
+          return { ok: true, memoryEnabled: true, field, deleted: removed.deleted }
+        }
+        if (!value) {
+          return { ok: false, error: 'value is required for remember' }
+        }
+        if (MEMORY_SECRET_PATTERN.test(value) || (quote && MEMORY_SECRET_PATTERN.test(quote))) {
+          return {
+            ok: false,
+            code: 'secret-rejected',
+            error:
+              'Không lưu API key, mật khẩu, mã OTP hoặc thông tin nhạy cảm vào bộ nhớ dài hạn.',
+          }
+        }
+        const grant = await repo.readMemoryGrant(ownerId)
+        if (!grant) {
+          return {
+            ok: false,
+            memoryEnabled: false,
+            note: 'AI Memory đang tắt; không thể lưu sở thích mới.',
+          }
+        }
+        const saved = await repo.writeTaskMemory(
+          {
+            ownerId,
+            field: field as TaskMemoryField,
+            value,
+            evidence: { quote: quote ?? value },
+          },
+          grant,
+        )
+        return {
+          ok: true,
+          memoryEnabled: true,
+          field,
+          value,
+          saved: saved.saved,
+          version: saved.version,
+        }
       },
     }),
   }

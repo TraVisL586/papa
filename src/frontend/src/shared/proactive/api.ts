@@ -1,12 +1,24 @@
 import type {
   ActionLedgerItem,
+  ActionSnoozeRequest,
+  AiUsageBudgetStatus,
   AutonomyMode,
   AutonomyPolicy,
+  ChatConversationSummary,
+  CreateOutboundChannel,
+  CreateStandingGoal,
   DemoScenarioId,
   DemoStatus,
+  OutboundChannel,
   ProactiveBriefing,
   QuietHours,
+  RpdBudgetStatus,
   SilentLogEntry,
+  StandingGoal,
+  UpdateAiUsageBudget,
+  UpdateOutboundChannel,
+  UpdateStandingGoal,
+  WorthActingDecision,
 } from './types'
 
 async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
@@ -79,6 +91,16 @@ export async function undoAction(id: string): Promise<{ action?: ActionLedgerIte
   return jsonRequest(`/api/actions/${encodeURIComponent(id)}/undo`, {
     method: 'POST',
     body: JSON.stringify({}),
+  })
+}
+
+export async function snoozeAction(
+  id: string,
+  input: ActionSnoozeRequest = { minutes: 180 },
+): Promise<{ action?: ActionLedgerItem; waitUntilIso?: string; briefing?: ProactiveBriefing }> {
+  return jsonRequest(`/api/actions/${encodeURIComponent(id)}/snooze`, {
+    method: 'POST',
+    body: JSON.stringify(input),
   })
 }
 
@@ -163,4 +185,141 @@ export async function runDemoScenario(
     method: 'POST',
     body: JSON.stringify({}),
   })
+}
+
+/* ---------- Standing Goals (v3) ---------- */
+export async function fetchGoals(): Promise<StandingGoal[]> {
+  try {
+    const data = await jsonRequest<{ goals?: StandingGoal[] }>('/api/goals')
+    return Array.isArray(data.goals) ? data.goals : []
+  } catch (error) {
+    const status = (error as { status?: number }).status
+    if (status === 401 || status === 404) return []
+    throw error
+  }
+}
+
+export async function createGoal(input: CreateStandingGoal): Promise<StandingGoal> {
+  const data = await jsonRequest<{ goal: StandingGoal }>('/api/goals', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+  return data.goal
+}
+
+export async function updateGoal(id: string, input: UpdateStandingGoal): Promise<StandingGoal> {
+  const data = await jsonRequest<{ goal: StandingGoal }>(`/api/goals/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+  return data.goal
+}
+
+export async function deleteGoal(id: string): Promise<void> {
+  await jsonRequest<{ ok: boolean }>(`/api/goals/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function evaluateGoal(id: string): Promise<{
+  goal: StandingGoal
+  decision: WorthActingDecision
+  action?: ActionLedgerItem | null
+  evidenceHash?: string
+  skippedStage0?: boolean
+  briefing?: ProactiveBriefing
+}> {
+  return jsonRequest(`/api/goals/${encodeURIComponent(id)}/evaluate`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
+/* ---------- Outbound Push Channels (v3) ---------- */
+export async function fetchOutboundChannels(): Promise<OutboundChannel[]> {
+  try {
+    const data = await jsonRequest<{ channels?: OutboundChannel[] }>('/api/outbound/channels')
+    return Array.isArray(data.channels) ? data.channels : []
+  } catch (error) {
+    const status = (error as { status?: number }).status
+    if (status === 401 || status === 404) return []
+    throw error
+  }
+}
+
+export async function createOutboundChannel(
+  input: CreateOutboundChannel,
+): Promise<OutboundChannel> {
+  const data = await jsonRequest<{ channel: OutboundChannel }>('/api/outbound/channels', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+  return data.channel
+}
+
+export async function updateOutboundChannel(
+  id: string,
+  input: UpdateOutboundChannel,
+): Promise<OutboundChannel> {
+  const data = await jsonRequest<{ channel: OutboundChannel }>(
+    `/api/outbound/channels/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    },
+  )
+  return data.channel
+}
+
+export async function deleteOutboundChannel(id: string): Promise<void> {
+  await jsonRequest<{ ok: boolean }>(`/api/outbound/channels/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function testOutboundChannel(id: string): Promise<{
+  ok: boolean
+  statusCode?: number
+  error?: string
+  channel?: OutboundChannel
+}> {
+  return jsonRequest(`/api/outbound/channels/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
+/* ---------- AI Usage & Budget + Conversations (v3.6) ---------- */
+export async function fetchAiUsageBudget(): Promise<AiUsageBudgetStatus | null> {
+  try {
+    return await jsonRequest<AiUsageBudgetStatus>('/api/proactive/ai-usage')
+  } catch (error) {
+    const status = (error as { status?: number }).status
+    if (status === 401 || status === 404) return null
+    return null
+  }
+}
+
+export async function updateAiUsageBudget(
+  patch: UpdateAiUsageBudget,
+): Promise<AiUsageBudgetStatus> {
+  return jsonRequest<AiUsageBudgetStatus>('/api/proactive/ai-usage', {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+}
+
+export async function fetchRpdBudget(): Promise<RpdBudgetStatus | null> {
+  return fetchAiUsageBudget()
+}
+
+export async function fetchChatConversations(): Promise<ChatConversationSummary[]> {
+  try {
+    const data = await jsonRequest<{ conversations?: ChatConversationSummary[] }>(
+      '/api/chat/conversations',
+    )
+    return Array.isArray(data.conversations) ? data.conversations : []
+  } catch {
+    return []
+  }
 }

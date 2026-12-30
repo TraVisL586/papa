@@ -36,12 +36,21 @@ export function CommandBar({
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
+    const dialog = dialogRef.current
     if (open) {
+      triggerRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
       setQuery('')
       setActiveIndex(0)
+      if (dialog && !dialog.open) dialog.showModal()
       window.setTimeout(() => inputRef.current?.focus(), 0)
+    } else if (dialog?.open) {
+      dialog.close()
+      window.setTimeout(() => triggerRef.current?.focus(), 0)
     }
   }, [open])
 
@@ -71,7 +80,7 @@ export function CommandBar({
       {
         id: 'nav-hub',
         group: 'Điều hướng',
-        label: 'BYOK & Custom MCP Hub',
+        label: 'BYOK, MCP Hub & Đẩy chủ động',
         hint: '/ket-noi',
         run: () => navigate('/ket-noi'),
       },
@@ -92,7 +101,7 @@ export function CommandBar({
       {
         id: 'nav-ops',
         group: 'Điều hướng',
-        label: 'Hoạt động nền, Watchers & Tự chủ',
+        label: 'Mục tiêu dài hạn, Watchers & Nhật ký',
         hint: '/hoat-dong-nen',
         run: () => navigate('/hoat-dong-nen'),
       },
@@ -118,56 +127,49 @@ export function CommandBar({
         id: 'sys-theme',
         group: 'Hệ thống',
         label: 'Chuyển giao diện Sáng / Tối',
-        hint: 'Atelier Ivory / Obsidian',
+        hint: 'Warm Paper / Obsidian',
         run: () => onToggleTheme(),
       },
     ]
     if (onSelectCanvas) {
+      const openLiveCanvas = (tab: CanvasTab) => {
+        navigate('/')
+        onSelectCanvas(tab)
+        window.setTimeout(
+          () => window.dispatchEvent(new CustomEvent('papa:select-canvas', { detail: { tab } })),
+          0,
+        )
+      }
       items.push(
         {
           id: 'canvas-calendar',
           group: 'Live Canvas',
           label: 'Mở Canvas: Lịch hôm nay',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('calendar')
-          },
+          run: () => openLiveCanvas('calendar'),
         },
         {
           id: 'canvas-study',
           group: 'Live Canvas',
           label: 'Mở Canvas: Học tập (.ics)',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('study')
-          },
+          run: () => openLiveCanvas('study'),
         },
         {
           id: 'canvas-expenses',
           group: 'Live Canvas',
           label: 'Mở Canvas: Chi tiêu & Hóa đơn',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('expenses')
-          },
+          run: () => openLiveCanvas('expenses'),
         },
         {
           id: 'canvas-hub',
           group: 'Live Canvas',
           label: 'Mở Canvas: BYOK & MCP Hub',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('hub')
-          },
+          run: () => openLiveCanvas('hub'),
         },
         {
           id: 'canvas-ops',
           group: 'Live Canvas',
           label: 'Mở Canvas: Tự chủ & Watchers',
-          run: () => {
-            navigate('/')
-            onSelectCanvas('ops')
-          },
+          run: () => openLiveCanvas('ops'),
         },
       )
     }
@@ -221,7 +223,7 @@ export function CommandBar({
     setActiveIndex(0)
   }, [query])
 
-  if (!open) return null
+  if (!open) return <dialog ref={dialogRef} className="cmd-backdrop" aria-hidden="true" />
 
   const groups: { name: string; items: { action: CommandAction; index: number }[] }[] = []
   filtered.forEach((action, index) => {
@@ -240,15 +242,22 @@ export function CommandBar({
   }
 
   return (
-    <div
+    <dialog
+      ref={dialogRef}
       className="cmd-backdrop"
-      role="dialog"
-      aria-modal="true"
       aria-label="Thanh lệnh nhanh PAPA"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
+      onCancel={(e) => {
+        e.preventDefault()
+        onClose()
       }}
     >
+      <button
+        type="button"
+        tabIndex={-1}
+        className="papa-dialog-scrim"
+        aria-label="Đóng thanh lệnh nhanh"
+        onClick={onClose}
+      />
       <div className="cmd-dialog">
         <div className="cmd-input-row">
           <Icon name="search" />
@@ -262,6 +271,7 @@ export function CommandBar({
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault()
+                e.stopPropagation()
                 onClose()
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault()
@@ -280,9 +290,7 @@ export function CommandBar({
 
         <div className="cmd-list" role="listbox">
           {groups.length === 0 ? (
-            <p className="empty" style={{ padding: '16px' }}>
-              Không tìm thấy lệnh phù hợp.
-            </p>
+            <p className="papa-empty">Không tìm thấy lệnh phù hợp.</p>
           ) : (
             groups.map((group) => (
               <div key={group.name}>
@@ -315,6 +323,6 @@ export function CommandBar({
           <span className="font-mono">PAPA Command</span>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

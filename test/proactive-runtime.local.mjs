@@ -190,6 +190,6 @@ test('PAPA v2 proactive runtime: L3 hard-lock, ripple engine, earned autonomy, a
   const app = buildApp({ pool })
   const health = await app.inject('/api/health')
   assert.equal(health.statusCode, 200)
-  assert.equal(health.json().version, '2.0.0')
+  assert.equal(health.json().version, '3.0.0')
   await app.close()
 })

@@ -42,7 +42,7 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
   const [bills, setBills] = useState<RecurringBill[]>([])
   const [amount, setAmount] = useState('')
   const [kind, setKind] = useState<'expense' | 'income'>('expense')
-  const [category, setCategory] = useState('food')
+  const [category, setCategory] = useState('Ăn uống')
   const [note, setNote] = useState('')
   const [budgetInput, setBudgetInput] = useState('')
   const [billLabel, setBillLabel] = useState('')
@@ -187,121 +187,85 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
     }
   }
 
-  const pct = Math.min(100, summary?.budgetUtilizationPct ?? 0)
-  const barColor =
-    (summary?.budgetUtilizationPct ?? 0) >= 100
-      ? 'var(--danger, #b42318)'
-      : (summary?.budgetUtilizationPct ?? 0) >= 80
-        ? 'var(--warning, #b54708)'
-        : 'var(--primary)'
+  const rawPct = summary?.budgetUtilizationPct ?? 0
+  const pct = Math.min(100, rawPct)
+  const tone = rawPct >= 100 ? 'danger' : rawPct >= 80 ? 'warn' : 'primary'
 
   const content = (
-    <div style={{ display: 'grid', gap: '16px' }}>
-      <section className="panel" style={{ display: 'grid', gap: '12px' }}>
-        <header
-          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}
-        >
-          <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.25rem' }}>
-            Chi tiêu thực tế &amp; Hóa đơn định kỳ
-          </h2>
+    <div className="papa-canvas">
+      <section className="papa-card">
+        <header className="papa-card-head">
+          <div>
+            <h2 className="papa-card-title">Chi tiêu &amp; Hóa đơn định kỳ</h2>
+            <p className="papa-card-desc">
+              Theo dõi thực chi, hạn mức tháng và cảnh báo tự động trước hóa đơn sắp đến hạn.
+            </p>
+          </div>
           {summary && (
-            <small style={{ color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' }}>
+            <span className="papa-pill papa-pill-mono papa-domain-pill" data-domain="finance">
               Tháng {summary.monthKey}
-            </small>
+            </span>
           )}
         </header>
 
         {summary && (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-              gap: '8px',
-            }}
-          >
-            <div
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: '10px',
-                padding: '10px 12px',
-              }}
-            >
-              <small style={{ color: 'var(--muted)' }}>Đã chi</small>
-              <div
-                style={{ fontSize: '1.15rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
-              >
+          <div className="papa-kpi-grid">
+            <div className="papa-kpi-tile">
+              <span className="papa-kpi-label">Đã chi</span>
+              <strong className="papa-kpi-value" data-tone={tone === 'primary' ? undefined : tone}>
                 {fmtVnd(summary.expenseVnd)}
-              </div>
+              </strong>
             </div>
-            <div
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: '10px',
-                padding: '10px 12px',
-              }}
-            >
-              <small style={{ color: 'var(--muted)' }}>Thu nhập</small>
-              <div
-                style={{
-                  fontSize: '1.15rem',
-                  fontWeight: 700,
-                  color: 'var(--primary)',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
+            <div className="papa-kpi-tile">
+              <span className="papa-kpi-label">Thu nhập</span>
+              <strong className="papa-kpi-value" data-tone="primary">
                 {fmtVnd(summary.incomeVnd)}
-              </div>
+              </strong>
             </div>
-            <div
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: '10px',
-                padding: '10px 12px',
-              }}
-            >
-              <small style={{ color: 'var(--muted)' }}>Hóa đơn 14 ngày</small>
-              <div
-                style={{ fontSize: '1.15rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
-              >
-                {fmtVnd(summary.upcomingBillsTotalVnd)}
-              </div>
+            <div className="papa-kpi-tile">
+              <span className="papa-kpi-label">Hóa đơn 14 ngày</span>
+              <strong className="papa-kpi-value">{fmtVnd(summary.upcomingBillsTotalVnd)}</strong>
             </div>
           </div>
         )}
 
         {summary?.budgetLimitVnd && (
-          <div style={{ display: 'grid', gap: '4px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
+          <div className="papa-progress">
+            <div className="papa-progress-head">
               <span>Tiến độ hạn mức tháng</span>
-              <strong style={{ color: barColor, fontVariantNumeric: 'tabular-nums' }}>
+              <strong
+                className="papa-pill-mono"
+                style={{
+                  color:
+                    tone === 'danger'
+                      ? 'var(--danger)'
+                      : tone === 'warn'
+                        ? 'var(--warn)'
+                        : 'var(--primary)',
+                }}
+              >
                 {summary.budgetUtilizationPct}% / {fmtVnd(summary.budgetLimitVnd)}
               </strong>
             </div>
-            <div
-              style={{
-                height: '8px',
-                borderRadius: '999px',
-                background: 'var(--border)',
-                overflow: 'hidden',
-              }}
-            >
-              <div style={{ width: `${pct}%`, height: '100%', background: barColor }} />
+            <div className="papa-progress-track">
+              <div
+                className="papa-progress-fill"
+                data-tone={tone}
+                style={{ transform: `scaleX(${pct / 100})` }}
+              />
             </div>
           </div>
         )}
 
-        <form
-          onSubmit={(e) => void saveBudget(e)}
-          style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}
-        >
+        <form className="papa-input-row" onSubmit={(e) => void saveBudget(e)}>
           <input
             type="number"
             min={1000}
             step={1000}
+            aria-label="Hạn mức chi tháng (VND)"
             placeholder="Hạn mức chi tháng (VND)"
             value={budgetInput}
             onChange={(e) => setBudgetInput(e.target.value)}
-            style={{ flex: '1 1 180px' }}
           />
           <button type="submit" className="secondary" disabled={busy}>
             Lưu hạn mức
@@ -309,22 +273,26 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
         </form>
 
         {error && (
-          <p role="alert" style={{ margin: 0, color: 'var(--danger, #b42318)' }}>
+          <p role="alert" className="papa-alert papa-alert-danger">
             {error}
           </p>
         )}
         {message && (
-          <p role="status" style={{ margin: 0, color: 'var(--primary)' }}>
+          <p role="status" className="papa-alert papa-alert-success">
             {message}
           </p>
         )}
       </section>
 
-      <section className="panel" style={{ display: 'grid', gap: '10px' }}>
-        <h3 style={{ margin: 0, fontSize: '1rem' }}>Ghi nhanh thu / chi</h3>
-        <form onSubmit={(e) => void addEntry(e)} style={{ display: 'grid', gap: '8px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
-            <select value={kind} onChange={(e) => setKind(e.target.value as 'expense' | 'income')}>
+      <section className="papa-card">
+        <h3 className="papa-section-title">Ghi nhanh thu / chi</h3>
+        <form className="papa-form" onSubmit={(e) => void addEntry(e)}>
+          <div className="papa-form-grid-3">
+            <select
+              aria-label="Loại giao dịch"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as 'expense' | 'income')}
+            >
               <option value="expense">Chi tiêu</option>
               <option value="income">Thu nhập</option>
             </select>
@@ -332,6 +300,7 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
               type="number"
               required
               min={1}
+              aria-label="Số tiền VND"
               placeholder="Số tiền VND"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -339,35 +308,34 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
             <input
               type="text"
               required
-              placeholder="Danh mục (vd: food)"
+              aria-label="Danh mục"
+              placeholder="Danh mục (vd: Ăn uống)"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
             />
           </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div className="papa-input-row">
             <input
               type="text"
+              aria-label="Ghi chú ngắn"
               placeholder="Ghi chú ngắn"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              style={{ flex: 1 }}
             />
             <button type="submit" disabled={busy}>
-              Ghi
+              Ghi giao dịch
             </button>
           </div>
         </form>
       </section>
 
-      <section className="panel" style={{ display: 'grid', gap: '10px' }}>
-        <h3 style={{ margin: 0, fontSize: '1rem' }}>Hóa đơn định kỳ ({bills.length})</h3>
-        <form
-          onSubmit={(e) => void addBill(e)}
-          style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: '8px' }}
-        >
+      <section className="papa-card">
+        <h3 className="papa-section-title">Hóa đơn định kỳ ({bills.length})</h3>
+        <form className="papa-form-inline" onSubmit={(e) => void addBill(e)}>
           <input
             type="text"
             required
+            aria-label="Tên hóa đơn"
             placeholder="Tên (vd: Tiền trọ / Internet)"
             value={billLabel}
             onChange={(e) => setBillLabel(e.target.value)}
@@ -376,6 +344,7 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
             type="number"
             required
             min={1}
+            aria-label="Số tiền hóa đơn"
             placeholder="VND"
             value={billAmount}
             onChange={(e) => setBillAmount(e.target.value)}
@@ -383,6 +352,7 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
           <input
             type="date"
             required
+            aria-label="Ngày đến hạn"
             value={billDate}
             onChange={(e) => setBillDate(e.target.value)}
           />
@@ -390,74 +360,55 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
             Thêm
           </button>
         </form>
-        {bills.map((b) => (
-          <div
-            key={b.id}
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '10px',
-              padding: '8px 10px',
-              border: '1px solid var(--border)',
-              borderRadius: '8px',
-            }}
-          >
-            <div>
-              <strong>{b.label}</strong>
-              <div
-                style={{
-                  fontSize: '0.8rem',
-                  color: 'var(--muted)',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                {fmtVnd(b.amountVnd)} · Hạn: {b.nextDueDate}
-              </div>
-            </div>
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy}
-              onClick={() => void markBillPaid(b)}
-            >
-              Đã trả
-            </button>
-          </div>
-        ))}
+        {bills.length === 0 ? (
+          <p className="papa-empty">Chưa có hóa đơn định kỳ nào.</p>
+        ) : (
+          <ul className="papa-list">
+            {bills.map((b) => (
+              <li key={b.id} className="papa-row">
+                <div className="papa-row-main">
+                  <strong className="papa-row-title">{b.label}</strong>
+                  <span className="papa-row-sub papa-pill-mono">
+                    {fmtVnd(b.amountVnd)} · Hạn: {b.nextDueDate}
+                  </span>
+                </div>
+                <div className="papa-row-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void markBillPaid(b)}
+                  >
+                    Đã trả
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
-      <section className="panel" style={{ display: 'grid', gap: '8px' }}>
-        <h3 style={{ margin: 0, fontSize: '1rem' }}>Giao dịch gần đây ({entries.length})</h3>
+      <section className="papa-card">
+        <h3 className="papa-section-title">Giao dịch gần đây ({entries.length})</h3>
         {entries.length === 0 ? (
-          <p className="empty" style={{ margin: 0 }}>
+          <p className="papa-empty">
             Chưa có giao dịch nào. Ghi nhanh bên trên hoặc nhắn trực tiếp cho PAPA.
           </p>
         ) : (
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '6px' }}>
+          <ul className="papa-list">
             {entries.map((e) => (
-              <li
-                key={e.id}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  padding: '8px 10px',
-                  borderBottom: '1px solid var(--border)',
-                }}
-              >
-                <div>
-                  <strong>{e.note || e.category}</strong>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+              <li key={e.id} className="papa-row">
+                <div className="papa-row-main">
+                  <strong className="papa-row-title">{e.note || e.category}</strong>
+                  <span className="papa-row-sub">
                     {e.category} · {e.source}
-                  </div>
+                  </span>
                 </div>
                 <strong
-                  style={{
-                    color: e.kind === 'income' ? 'var(--primary)' : 'var(--ink)',
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
+                  className="papa-kpi-value"
+                  data-tone={e.kind === 'income' ? 'primary' : undefined}
                 >
-                  {e.kind === 'income' ? '+' : '-'}
+                  {e.kind === 'income' ? '+' : '−'}
                   {fmtVnd(e.amountVnd)}
                 </strong>
               </li>
@@ -468,5 +419,5 @@ export function ExpensesCanvas({ standalone = false }: { standalone?: boolean })
     </div>
   )
 
-  return standalone ? <main className="narrow">{content}</main> : content
+  return standalone ? <main className="narrow papa-canvas-standalone">{content}</main> : content
 }

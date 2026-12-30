@@ -16,6 +16,7 @@ export {
   AutonomyError,
   isHardLockedAction,
   describeActionClass,
+  buildReceiptForAction,
   getPolicy,
   listPolicies,
   updatePolicy,
@@ -24,6 +25,7 @@ export {
   approveAction,
   dismissAction,
   undoAction,
+  snoozeAction,
   batchApproveActions,
   type CreatePreparedActionInput,
   type ApplyL2AutoActionInput,
@@ -55,6 +57,51 @@ export {
   synthesizeBriefing,
   getCurrentBriefing,
 } from './briefing.ts'
+
+export { buildEvidenceDigest, type EvidenceDigest } from './synthesizer.ts'
+
+export { evaluateWorthActingOn, type JudgeOptions, type JudgeOutcome } from './triage-judge.ts'
+
+export {
+  GOAL_RECHECK_QUEUE,
+  listGoals,
+  createGoal,
+  updateGoal,
+  deleteGoal,
+  evaluateGoalById,
+  evaluateMatchingGoals,
+  registerGoalsModule,
+} from './goals.ts'
+
+export {
+  listOutboundChannels,
+  createOutboundChannel,
+  updateOutboundChannel,
+  deleteOutboundChannel,
+  testOutboundChannel,
+  dispatchOutboundAlerts,
+  formatOutboundMessage,
+  type OutboundAlertPayload,
+} from './outbound-delivery.ts'
+
+export { redactSensitiveNotificationText, ingestOsNotifications } from './os-notifications.ts'
+
+export {
+  readRpdBudgetConfig,
+  readOwnerBudgetSettings,
+  updateOwnerAiUsageBudget,
+  estimateModelUsageCost,
+  getUtcDateString,
+  getNextUtcMidnightIso,
+  recordLlmRpdUsage,
+  recordLlmUsageTokens,
+  getOwnerRpdBudgetStatus,
+  getOwnerAiUsageBudgetStatus,
+  canConsumeBackgroundRpd,
+  tryReserveBackgroundRpd,
+  type LlmRpdPurpose,
+  type OwnerBudgetSettings,
+} from './rpd-budget.ts'
 
 export { registerProactiveSse, type RegisterProactiveSseOptions } from './sse.ts'
 export { registerProactiveModule, type RegisterProactiveOptions } from './routes.ts'
